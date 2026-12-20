@@ -93,9 +93,9 @@ impl AgentHubApp {
         self.styled = true;
 
         let mut visuals = egui::Visuals::light();
-        visuals.panel_fill = Color32::WHITE;
-        visuals.window_fill = Color32::WHITE;
-        visuals.extreme_bg_color = Color32::from_rgb(248, 250, 252);
+        visuals.panel_fill = Color32::from_rgb(236, 239, 244);
+        visuals.window_fill = Color32::from_rgb(236, 239, 244);
+        visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
         visuals.widgets.noninteractive.bg_fill = Color32::WHITE;
         visuals.widgets.noninteractive.bg_stroke =
             Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
@@ -312,7 +312,7 @@ impl AgentHubApp {
         let border_color = if installed {
             Color32::from_rgb(134, 239, 172)
         } else {
-            Color32::from_rgb(226, 232, 240)
+            Color32::from_rgb(213, 220, 230)
         };
 
         let bg_color = if installed {
@@ -679,8 +679,8 @@ impl eframe::App for AgentHubApp {
         egui::TopBottomPanel::top("top_panel")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::WHITE)
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
+                    .fill(Color32::from_rgb(245, 247, 250))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(213, 220, 230)))
                     .inner_margin(Margin::symmetric(16, 8)),
             )
             .show(ctx, |ui| {
@@ -690,8 +690,8 @@ impl eframe::App for AgentHubApp {
         egui::TopBottomPanel::bottom("bottom_panel")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(248, 250, 252))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
+                    .fill(Color32::from_rgb(229, 233, 240))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(213, 220, 230)))
                     .inner_margin(Margin::symmetric(16, 5)),
             )
             .show(ctx, |ui| {
@@ -712,7 +712,7 @@ impl eframe::App for AgentHubApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::WHITE)
+                    .fill(Color32::from_rgb(236, 239, 244))
                     .inner_margin(Margin::symmetric(16, 12)),
             )
             .show(ctx, |ui| {
