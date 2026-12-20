@@ -322,9 +322,9 @@ impl AgentHubApp {
         };
 
         let pad_x: i8 = 10;
-        let pad_y: i8 = 8;
+        let pad_y: i8 = 7;
         let inner_w = (card_w - (pad_x as f32 * 2.0) - 2.0).max(200.0);
-        let logo_size = 40.0_f32;
+        let logo_size = 34.0_f32;
         let logo_frame_w = logo_size + 2.0 + 2.0; // inner margin 1 + stroke 1 por lado
         let col_gap = 10.0_f32;
         let right_w = (inner_w - logo_frame_w - col_gap).max(120.0);
@@ -401,7 +401,8 @@ impl AgentHubApp {
                                                 .size(13.5)
                                                 .strong()
                                                 .color(Color32::from_rgb(15, 23, 42)),
-                                        );
+                                        )
+                                        .on_hover_text(spec.description);
 
                                         let meta = if installed {
                                             version
@@ -486,19 +487,9 @@ impl AgentHubApp {
                                         );
                                     });
 
-                                    // Línea 2: descripción truncada en una sola línea
-                                    ui.add_sized(
-                                        [right_w, 15.0],
-                                        egui::Label::new(
-                                            RichText::new(spec.description)
-                                                .size(11.0)
-                                                .color(Color32::from_rgb(100, 116, 139)),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(spec.description);
+                                    ui.add_space(2.0);
 
-                                    // Línea 3: slider de contexto alineado + 3 botones fijos
+                                    // Línea 2: slider de contexto alineado + 3 botones fijos
                                     let current_tokens =
                                         self.config.context_for(spec.id, spec.default_context);
                                     let mut preset_idx = nearest_preset_index(current_tokens);
