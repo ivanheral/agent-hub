@@ -15,6 +15,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 pub enum AgentAction {
     Install,
     Update,
+    Uninstall,
     Launch,
 }
 
@@ -23,6 +24,7 @@ impl AgentAction {
         match self {
             Self::Install => "Instalar",
             Self::Update => "Actualizar",
+            Self::Uninstall => "Desinstalar",
             Self::Launch => "Lanzar",
         }
     }
@@ -58,6 +60,7 @@ pub fn run_action(
     let command_line = match action {
         AgentAction::Install => spec.install_cmd().to_string(),
         AgentAction::Update => spec.update_cmd().to_string(),
+        AgentAction::Uninstall => spec.uninstall_cmd().to_string(),
         AgentAction::Launch => {
             build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
         }
@@ -70,8 +73,11 @@ pub fn run_action(
         context_tokens
     );
 
-    let done_marker = matches!(action, AgentAction::Install | AgentAction::Update)
-        .then(|| new_done_marker(&spec.id));
+    let done_marker = matches!(
+        action,
+        AgentAction::Install | AgentAction::Update | AgentAction::Uninstall
+    )
+    .then(|| new_done_marker(&spec.id));
 
     spawn_in_terminal(
         &banner,

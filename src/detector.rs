@@ -36,6 +36,12 @@ fn extra_search_dirs() -> Vec<PathBuf> {
             dirs_list.push(PathBuf::from(appdata).join("npm"));
         }
         if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+            dirs_list.push(PathBuf::from(&local_appdata).join("hermes").join("bin"));
+            dirs_list.push(
+                PathBuf::from(&local_appdata)
+                    .join("agent-hub")
+                    .join("bin"),
+            );
             dirs_list.push(
                 PathBuf::from(&local_appdata)
                     .join("Microsoft")

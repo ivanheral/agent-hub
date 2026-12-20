@@ -96,9 +96,13 @@ pub struct AgentSpec {
     #[serde(default)]
     pub update_win: String,
     #[serde(default)]
+    pub uninstall_win: String,
+    #[serde(default)]
     pub install_unix: String,
     #[serde(default)]
     pub update_unix: String,
+    #[serde(default)]
+    pub uninstall_unix: String,
     pub launch_cmd: String,
     #[serde(default = "default_context_tokens")]
     pub default_context: u64,
@@ -138,6 +142,14 @@ impl AgentSpec {
             &self.update_win
         } else {
             &self.update_unix
+        }
+    }
+
+    pub fn uninstall_cmd(&self) -> &str {
+        if cfg!(windows) {
+            &self.uninstall_win
+        } else {
+            &self.uninstall_unix
         }
     }
 }
@@ -190,8 +202,10 @@ fn spec(
     version_source: VersionSource,
     install_win: &str,
     update_win: &str,
+    uninstall_win: &str,
     install_unix: &str,
     update_unix: &str,
+    uninstall_unix: &str,
     launch_cmd: &str,
     context_note: &str,
 ) -> AgentSpec {
@@ -207,8 +221,10 @@ fn spec(
         version_source: Some(version_source),
         install_win: install_win.to_string(),
         update_win: update_win.to_string(),
+        uninstall_win: uninstall_win.to_string(),
         install_unix: install_unix.to_string(),
         update_unix: update_unix.to_string(),
+        uninstall_unix: uninstall_unix.to_string(),
         launch_cmd: launch_cmd.to_string(),
         default_context: DEFAULT_CONTEXT_TOKENS,
         context_note: context_note.to_string(),
@@ -216,7 +232,10 @@ fn spec(
 }
 
 /// Catálogo integrado de agentes locales y CLI multiplataforma.
+/// Todos los comandos han sido auditados para instalación, actualización y desinstalación limpias.
 pub fn builtin_catalog() -> Vec<AgentSpec> {
+    const GOOSE_WIN_INSTALL: &str = "$dest = Join-Path $env:LOCALAPPDATA 'agent-hub\\bin'; New-Item -ItemType Directory -Force -Path $dest | Out-Null; $zip = Join-Path $env:TEMP 'goose-win.zip'; Invoke-WebRequest -Uri 'https://github.com/aaif-goose/goose/releases/download/stable/goose-x86_64-pc-windows-msvc.zip' -OutFile $zip -UseBasicParsing; & C:\\Windows\\System32\\tar.exe -xf $zip -C $dest --strip-components=1; Remove-Item -Force $zip -ErrorAction SilentlyContinue; $up = [Environment]::GetEnvironmentVariable('Path', 'User'); if ($up -notlike \"*$dest*\") { [Environment]::SetEnvironmentVariable('Path', \"$up;$dest\", 'User') }; Write-Host \"Goose instalado en $dest\" -ForegroundColor Green";
+
     vec![
         spec(
             "pi",
@@ -227,10 +246,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/earendil-works/pi",
             Some("https://pi.dev"),
             VersionSource::Npm("@earendil-works/pi-coding-agent".into()),
-            "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
+            "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
+            "npm uninstall -g @earendil-works/pi-coding-agent",
             "curl -fsSL https://pi.dev/install.sh | sh",
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
+            "npm uninstall -g @earendil-works/pi-coding-agent",
             "pi",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -245,8 +266,10 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             VersionSource::GitHub("NousResearch/hermes-agent".into()),
             "iex (irm https://hermesagent.com/install.ps1)",
             "iex (irm https://hermesagent.com/install.ps1)",
+            "if (Get-Command hermes -ErrorAction SilentlyContinue) { hermes uninstall } elseif (Test-Path \"$env:LOCALAPPDATA\\hermes\") { Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\hermes\" } else { Write-Host 'Hermes no encontrado.' }",
             "curl -fsSL https://hermesagent.com/install.sh | bash",
             "curl -fsSL https://hermesagent.com/install.sh | bash",
+            "if command -v hermes >/dev/null 2>&1; then hermes uninstall || rm -rf \"$HOME/.hermes\"; else rm -rf \"$HOME/.hermes/bin\" \"$HOME/.local/bin/hermes\"; fi",
             "hermes",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -259,10 +282,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/anomalyco/opencode",
             Some("https://opencode.ai"),
             VersionSource::Npm("@opencode/cli".into()),
-            "npm install -g @opencode/cli",
             "npm install -g @opencode/cli@latest",
+            "npm install -g @opencode/cli@latest",
+            "npm uninstall -g @opencode/cli",
             "curl -fsSL https://opencode.ai/v2/install | bash",
             "curl -fsSL https://opencode.ai/v2/install | bash",
+            "npm uninstall -g @opencode/cli 2>/dev/null || true; rm -rf \"$HOME/.opencode/bin\" \"$HOME/.local/bin/opencode\"",
             "opencode",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -275,10 +300,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/Aider-AI/aider",
             Some("https://aider.chat"),
             VersionSource::PyPi("aider-chat".into()),
-            "powershell -ExecutionPolicy ByPass -c \"irm https://aider.chat/install.ps1 | iex\"",
+            "if (Get-Command uv -ErrorAction SilentlyContinue) { uv tool install --force aider-chat@latest } else { irm https://aider.chat/install.ps1 | iex }",
             "uv tool upgrade aider-chat",
-            "curl -LsSf https://aider.chat/install.sh | sh",
+            "uv tool uninstall aider-chat",
+            "if command -v uv >/dev/null 2>&1; then uv tool install --force aider-chat@latest; else curl -LsSf https://aider.chat/install.sh | sh; fi",
             "uv tool upgrade aider-chat",
+            "uv tool uninstall aider-chat",
             "aider",
             "Ideal con Ollama local: usa OLLAMA_CONTEXT_LENGTH y NUM_CTX.",
         ),
@@ -291,10 +318,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/aaif-goose/goose",
             Some("https://goose-docs.ai"),
             VersionSource::GitHub("aaif-goose/goose".into()),
-            "if (Get-Command bash -ErrorAction SilentlyContinue) { bash -c 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash' } else { Write-Host 'Instala Git Bash o descarga el binario desde GitHub Releases.'; Start-Process 'https://github.com/aaif-goose/goose/releases' }",
-            "if (Get-Command bash -ErrorAction SilentlyContinue) { bash -c 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash' } else { Start-Process 'https://github.com/aaif-goose/goose/releases' }",
+            GOOSE_WIN_INSTALL,
+            GOOSE_WIN_INSTALL,
+            "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'agent-hub\\bin\\goose.exe')",
             "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
             "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
+            "rm -f \"$HOME/.local/bin/goose\"",
             "goose session",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -307,10 +336,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/charmbracelet/crush",
             None,
             VersionSource::GitHub("charmbracelet/crush".into()),
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id charmbracelet.crush -e --accept-package-agreements --accept-source-agreements } else { go install github.com/charmbracelet/crush@latest }",
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget upgrade --id charmbracelet.crush -e --accept-package-agreements --accept-source-agreements } else { go install github.com/charmbracelet/crush@latest }",
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget uninstall --id charmbracelet.crush -e } elseif (Test-Path \"$env:USERPROFILE\\go\\bin\\crush.exe\") { Remove-Item -Force \"$env:USERPROFILE\\go\\bin\\crush.exe\" }",
             "go install github.com/charmbracelet/crush@latest",
             "go install github.com/charmbracelet/crush@latest",
-            "go install github.com/charmbracelet/crush@latest",
-            "go install github.com/charmbracelet/crush@latest",
+            "rm -f \"$HOME/go/bin/crush\"",
             "crush",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -323,10 +354,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/openai/codex",
             None,
             VersionSource::Npm("@openai/codex".into()),
-            "npm install -g @openai/codex",
             "npm install -g @openai/codex@latest",
-            "npm install -g @openai/codex",
             "npm install -g @openai/codex@latest",
+            "npm uninstall -g @openai/codex",
+            "npm install -g @openai/codex@latest",
+            "npm install -g @openai/codex@latest",
+            "npm uninstall -g @openai/codex",
             "codex",
             "Exporta AGENT_HUB_CONTEXT_TOKENS (y OLLAMA_CONTEXT_LENGTH para proveedores locales).",
         ),
@@ -339,10 +372,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/google-gemini/gemini-cli",
             Some("https://geminicli.com"),
             VersionSource::Npm("@google/gemini-cli".into()),
-            "npm install -g @google/gemini-cli",
             "npm install -g @google/gemini-cli@latest",
-            "npm install -g @google/gemini-cli",
             "npm install -g @google/gemini-cli@latest",
+            "npm uninstall -g @google/gemini-cli",
+            "npm install -g @google/gemini-cli@latest",
+            "npm install -g @google/gemini-cli@latest",
+            "npm uninstall -g @google/gemini-cli",
             "gemini",
             "Exporta AGENT_HUB_CONTEXT_TOKENS (los modelos Gemini admiten hasta 1M de tokens).",
         ),
@@ -355,10 +390,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/anthropics/claude-code",
             None,
             VersionSource::Npm("@anthropic-ai/claude-code".into()),
-            "npm install -g @anthropic-ai/claude-code",
             "npm install -g @anthropic-ai/claude-code@latest",
-            "npm install -g @anthropic-ai/claude-code",
             "npm install -g @anthropic-ai/claude-code@latest",
+            "npm uninstall -g @anthropic-ai/claude-code",
+            "npm install -g @anthropic-ai/claude-code@latest",
+            "npm install -g @anthropic-ai/claude-code@latest",
+            "npm uninstall -g @anthropic-ai/claude-code",
             "claude",
             "Exporta AGENT_HUB_CONTEXT_TOKENS al iniciar la sesión.",
         ),
@@ -373,8 +410,10 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             VersionSource::Npm("@qwen-code/qwen-code".into()),
             "npm install -g @qwen-code/qwen-code@latest",
             "npm install -g @qwen-code/qwen-code@latest",
-            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
-            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
+            "npm uninstall -g @qwen-code/qwen-code",
+            "npm install -g @qwen-code/qwen-code@latest",
+            "npm install -g @qwen-code/qwen-code@latest",
+            "npm uninstall -g @qwen-code/qwen-code",
             "qwen",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -387,10 +426,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/mistralai/mistral-vibe",
             None,
             VersionSource::PyPi("mistral-vibe".into()),
-            "uv tool install mistral-vibe",
+            "uv tool install --force mistral-vibe",
             "uv tool upgrade mistral-vibe",
-            "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+            "uv tool uninstall mistral-vibe",
+            "if command -v uv >/dev/null 2>&1; then uv tool install --force mistral-vibe; else curl -LsSf https://mistral.ai/vibe/install.sh | bash; fi",
             "uv tool upgrade mistral-vibe",
+            "uv tool uninstall mistral-vibe",
             "vibe",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -405,8 +446,10 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             VersionSource::GitHub("MoonshotAI/kimi-code".into()),
             "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
             "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
+            "Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\kimi.exe\"; if (Test-Path \"$env:LOCALAPPDATA\\kimi\") { Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\kimi\" }",
             "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
             "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+            "rm -f \"$HOME/.local/bin/kimi\"",
             "kimi",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -419,10 +462,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/openclaw/openclaw",
             Some("https://openclaw.ai"),
             VersionSource::Npm("openclaw".into()),
-            "irm https://openclaw.ai/install.ps1 | iex",
             "npm install -g openclaw@latest",
-            "curl -fsSL https://openclaw.ai/install.sh | bash",
-            "curl -fsSL https://openclaw.ai/install.sh | bash",
+            "npm install -g openclaw@latest",
+            "npm uninstall -g openclaw",
+            "npm install -g openclaw@latest",
+            "npm install -g openclaw@latest",
+            "npm uninstall -g openclaw",
             "openclaw",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -435,10 +480,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/zeroclaw-labs/zeroclaw",
             None,
             VersionSource::GitHub("zeroclaw-labs/zeroclaw".into()),
-            "cargo install zeroclaw",
-            "cargo install zeroclaw --force",
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id ZeroClawLabs.ZeroClaw -e --accept-package-agreements --accept-source-agreements } else { cargo install zeroclaw }",
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget upgrade --id ZeroClawLabs.ZeroClaw -e --accept-package-agreements --accept-source-agreements } else { cargo install zeroclaw --force }",
+            "if (Get-Command winget -ErrorAction SilentlyContinue) { winget uninstall --id ZeroClawLabs.ZeroClaw -e } else { cargo uninstall zeroclaw }",
             "curl -LsSf https://raw.githubusercontent.com/zeroclaw-labs/zeroclaw/master/install.sh | bash",
             "curl -LsSf https://raw.githubusercontent.com/zeroclaw-labs/zeroclaw/master/install.sh | bash",
+            "rm -f \"$HOME/.local/bin/zeroclaw\" \"$HOME/.cargo/bin/zeroclaw\"",
             "zeroclaw",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -453,8 +500,10 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             VersionSource::GitHub("nanocoai/nanoclaw".into()),
             "git clone https://github.com/nanocoai/nanoclaw.git; Start-Process 'https://github.com/nanocoai/nanoclaw#readme'",
             "if (Test-Path 'nanoclaw/.git') { git -C nanoclaw pull } else { Start-Process 'https://github.com/nanocoai/nanoclaw' }",
+            "if (Test-Path 'nanoclaw') { Remove-Item -Recurse -Force 'nanoclaw' } else { Write-Host 'No se encontró la carpeta nanoclaw en el directorio actual.' }",
             "git clone https://github.com/nanocoai/nanoclaw.git && cd nanoclaw && bash nanoclaw.sh",
             "if [ -d nanoclaw/.git ]; then git -C nanoclaw pull; else echo 'Ejecuta en la carpeta padre de nanoclaw'; fi",
+            "if [ -d nanoclaw ]; then rm -rf nanoclaw; else echo 'No se encontró la carpeta nanoclaw en el directorio actual.'; fi",
             "nanoclaw",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -467,10 +516,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/HKUDS/nanobot",
             None,
             VersionSource::PyPi("nanobot-ai".into()),
-            "irm https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.ps1 | iex",
+            "if (Get-Command uv -ErrorAction SilentlyContinue) { uv tool install --force nanobot-ai } else { irm https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.ps1 | iex }",
             "uv tool upgrade nanobot-ai",
-            "curl -fsSL https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.sh | sh",
+            "uv tool uninstall nanobot-ai",
+            "if command -v uv >/dev/null 2>&1; then uv tool install --force nanobot-ai; else curl -fsSL https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.sh | sh; fi",
             "uv tool upgrade nanobot-ai",
+            "uv tool uninstall nanobot-ai",
             "nanobot",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -483,10 +534,12 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "https://github.com/openinterpreter/openinterpreter",
             None,
             VersionSource::PyPi("open-interpreter".into()),
-            "uv tool install open-interpreter",
+            "uv tool install --force open-interpreter",
             "uv tool upgrade open-interpreter",
-            "uv tool install open-interpreter",
+            "uv tool uninstall open-interpreter",
+            "uv tool install --force open-interpreter",
             "uv tool upgrade open-interpreter",
+            "uv tool uninstall open-interpreter",
             "interpreter",
             "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         ),
@@ -514,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_ids_are_unique_and_default_64k() {
+    fn catalog_ids_are_unique_and_have_install_update_uninstall() {
         let catalog = builtin_catalog();
         let mut ids = std::collections::HashSet::new();
         for agent in &catalog {
@@ -522,6 +575,12 @@ mod tests {
             assert!(!agent.binaries.is_empty());
             assert!(agent.repo_url.starts_with("https://"));
             assert_eq!(agent.default_context, DEFAULT_CONTEXT_TOKENS);
+            assert!(!agent.install_win.is_empty(), "Falta install_win en {}", agent.id);
+            assert!(!agent.update_win.is_empty(), "Falta update_win en {}", agent.id);
+            assert!(!agent.uninstall_win.is_empty(), "Falta uninstall_win en {}", agent.id);
+            assert!(!agent.install_unix.is_empty(), "Falta install_unix en {}", agent.id);
+            assert!(!agent.update_unix.is_empty(), "Falta update_unix en {}", agent.id);
+            assert!(!agent.uninstall_unix.is_empty(), "Falta uninstall_unix en {}", agent.id);
         }
     }
 

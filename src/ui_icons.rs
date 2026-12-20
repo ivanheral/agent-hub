@@ -16,6 +16,7 @@ pub enum Icon {
     Sliders,
     Check,
     Code,
+    Trash,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, stroke_w: f32) {
@@ -131,6 +132,18 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             painter.line_segment([Pos2::new(c.x - r * 0.75, c.y), Pos2::new(c.x - r * 0.28, c.y + r * 0.48)], stroke);
             painter.line_segment([Pos2::new(c.x + r * 0.75, c.y), Pos2::new(c.x + r * 0.28, c.y - r * 0.48)], stroke);
             painter.line_segment([Pos2::new(c.x + r * 0.75, c.y), Pos2::new(c.x + r * 0.28, c.y + r * 0.48)], stroke);
+        }
+        Icon::Trash => {
+            let lid_y = c.y - r * 0.42;
+            painter.line_segment([Pos2::new(c.x - r * 0.72, lid_y), Pos2::new(c.x + r * 0.72, lid_y)], stroke);
+            painter.line_segment([Pos2::new(c.x - r * 0.26, lid_y - r * 0.28), Pos2::new(c.x + r * 0.26, lid_y - r * 0.28)], stroke);
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.54, lid_y),
+                Pos2::new(c.x + r * 0.54, c.y + r * 0.72),
+            );
+            painter.rect_stroke(body, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(c.x - r * 0.18, lid_y + r * 0.3), Pos2::new(c.x - r * 0.18, c.y + r * 0.46)], stroke);
+            painter.line_segment([Pos2::new(c.x + r * 0.18, lid_y + r * 0.3), Pos2::new(c.x + r * 0.18, c.y + r * 0.46)], stroke);
         }
     }
 }

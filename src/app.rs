@@ -872,6 +872,44 @@ impl AgentHubApp {
                                                     }
                                                 }
 
+                                                if installed
+                                                    && !spec.uninstall_cmd().trim().is_empty()
+                                                {
+                                                    if ui_icons::icon_button(
+                                                        ui,
+                                                        Icon::Trash,
+                                                        20.0,
+                                                        Color32::from_rgb(220, 38, 38),
+                                                        None,
+                                                        true,
+                                                    )
+                                                    .on_hover_text(format!(
+                                                        "Desinstalar\n{}",
+                                                        spec.uninstall_cmd()
+                                                    ))
+                                                    .clicked()
+                                                    {
+                                                        let confirm = rfd::MessageDialog::new()
+                                                            .set_level(rfd::MessageLevel::Warning)
+                                                            .set_title("Desinstalar agente")
+                                                            .set_description(format!(
+                                                                "¿Quieres desinstalar {}?",
+                                                                spec.name
+                                                            ))
+                                                            .set_buttons(
+                                                                rfd::MessageButtons::YesNo,
+                                                            )
+                                                            .show();
+                                                        if confirm == rfd::MessageDialogResult::Yes
+                                                        {
+                                                            self.trigger_action(
+                                                                spec,
+                                                                AgentAction::Uninstall,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+
                                                 if ui_icons::icon_button(
                                                     ui,
                                                     Icon::Code,
