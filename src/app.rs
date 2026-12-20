@@ -5,11 +5,13 @@ use crate::config::AppConfig;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::icons::LogoCache;
 use crate::runner::{AgentAction, run_action};
+use crate::ui_icons::{self, Icon};
 use crate::updater::{UpdateState, check_update};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Vec2,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -17,6 +19,7 @@ use std::thread;
 enum StatusFilter {
     All,
     Installed,
+    Outdated,
     Missing,
 }
 
@@ -32,7 +35,7 @@ impl CategoryFilter {
     fn label(self) -> &'static str {
         match self {
             Self::All => "Todas",
-            Self::CodingCli => "Coding CLI",
+            Self::CodingCli => "Coding",
             Self::PersonalGateway => "Personal",
             Self::Autonomous => "Autónomo",
         }
@@ -57,6 +60,7 @@ pub struct AgentHubApp {
     search: String,
     status_filter: StatusFilter,
     category_filter: CategoryFilter,
+    show_cwd_editor: bool,
     expanded_advanced: HashSet<&'static str>,
     scan_rx: Option<Receiver<Vec<AgentStatus>>>,
     update_rx: Option<Receiver<(&'static str, UpdateState)>>,
@@ -80,6 +84,7 @@ impl AgentHubApp {
             search: String::new(),
             status_filter: StatusFilter::All,
             category_filter: CategoryFilter::All,
+            show_cwd_editor: false,
             expanded_advanced: HashSet::new(),
             scan_rx: None,
             update_rx: None,
@@ -101,16 +106,16 @@ impl AgentHubApp {
 
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = Color32::from_rgb(236, 239, 244);
-        visuals.window_fill = Color32::from_rgb(236, 239, 244);
-        visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+        visuals.window_fill = Color32::WHITE;
+        visuals.extreme_bg_color = Color32::WHITE;
         visuals.widgets.noninteractive.bg_fill = Color32::WHITE;
         visuals.widgets.noninteractive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
+            Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 233));
         visuals.widgets.noninteractive.fg_stroke =
             Stroke::new(1.0_f32, Color32::from_rgb(30, 41, 59));
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(241, 245, 249);
         visuals.widgets.inactive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240));
+            Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235));
         visuals.widgets.inactive.fg_stroke =
             Stroke::new(1.0_f32, Color32::from_rgb(51, 65, 85));
         visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
@@ -125,8 +130,8 @@ impl AgentHubApp {
 
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(6.0, 4.0);
-        style.spacing.button_padding = Vec2::new(8.0, 3.0);
-        style.spacing.slider_width = 100.0;
+        style.spacing.button_padding = Vec2::new(7.0, 3.0);
+        style.spacing.slider_width = 96.0;
         ctx.set_style(style);
     }
 
@@ -188,7 +193,9 @@ impl AgentHubApp {
                         self.scan_rx = None;
                         self.feedback = Some((
                             if installed > 0 {
-                                format!("{installed}/{total} instalados. Comprobando actualizaciones...")
+                                format!(
+                                    "{installed}/{total} instalados · comprobando actualizaciones..."
+                                )
                             } else {
                                 format!("0/{total} instalados.")
                             },
@@ -239,10 +246,10 @@ impl AgentHubApp {
                 let total = self.catalog.len();
                 let msg = if outdated > 0 {
                     format!(
-                        "{installed}/{total} instalados · {outdated} con actualización disponible."
+                        "{installed}/{total} instalados · {outdated} con actualización disponible"
                     )
                 } else {
-                    format!("{installed}/{total} instalados · todo actualizado.")
+                    format!("{installed}/{total} instalados · todo al día")
                 };
                 self.feedback = Some((msg, false));
             } else {
@@ -283,120 +290,208 @@ impl AgentHubApp {
     }
 
     fn render_toolbar(&mut self, ui: &mut egui::Ui) {
+        let total = self.catalog.len();
         let installed_count = self.statuses.values().filter(|s| s.installed).count();
         let outdated_count = self
             .updates
             .values()
             .filter(|u| matches!(u, UpdateState::Outdated { .. }))
             .count();
-        let total = self.catalog.len();
+        let missing_count = total.saturating_sub(installed_count);
         let busy = self.scanning || self.pending_update_checks > 0;
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+
+            // Marca minimalista con icono geométrico
+            ui_icons::inline_icon(
+                ui,
+                Icon::Hub,
+                16.0,
+                Color32::from_rgb(37, 99, 235),
+                1.6,
+            );
             ui.label(
                 RichText::new("Agent Hub")
-                    .font(FontId::proportional(17.0))
+                    .font(FontId::proportional(14.5))
                     .strong()
                     .color(Color32::from_rgb(15, 23, 42)),
             );
 
-            ui.label(
-                RichText::new(format!("{installed_count}/{total}"))
-                    .size(11.5)
-                    .monospace()
-                    .strong()
-                    .color(Color32::from_rgb(22, 163, 74)),
-            );
+            ui.add_space(4.0);
 
-            if outdated_count > 0 {
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(254, 243, 199))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(251, 191, 36)))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(6, 1))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("↑ {outdated_count}"))
-                                .size(10.5)
-                                .monospace()
-                                .strong()
-                                .color(Color32::from_rgb(180, 83, 9)),
-                        );
-                    });
+            // Píldoras de filtro con contadores integrados
+            if filter_pill(
+                ui,
+                &format!("Todos {total}"),
+                self.status_filter == StatusFilter::All,
+                Color32::from_rgb(15, 23, 42),
+                Color32::WHITE,
+            )
+            .clicked()
+            {
+                self.status_filter = StatusFilter::All;
+            }
+            if filter_pill(
+                ui,
+                &format!("Activos {installed_count}"),
+                self.status_filter == StatusFilter::Installed,
+                Color32::from_rgb(22, 163, 74),
+                Color32::WHITE,
+            )
+            .clicked()
+            {
+                self.status_filter = StatusFilter::Installed;
+            }
+            if outdated_count > 0 || self.status_filter == StatusFilter::Outdated {
+                if filter_pill(
+                    ui,
+                    &format!("Updates {outdated_count}"),
+                    self.status_filter == StatusFilter::Outdated,
+                    Color32::from_rgb(234, 88, 12),
+                    Color32::WHITE,
+                )
+                .on_hover_text("Mostrar solo agentes con actualización disponible")
+                .clicked()
+                {
+                    self.status_filter = StatusFilter::Outdated;
+                }
+            }
+            if filter_pill(
+                ui,
+                &format!("Faltan {missing_count}"),
+                self.status_filter == StatusFilter::Missing,
+                Color32::from_rgb(71, 85, 105),
+                Color32::WHITE,
+            )
+            .clicked()
+            {
+                self.status_filter = StatusFilter::Missing;
             }
 
-            ui.add_space(6.0);
-            ui.separator();
-
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Buscar agente...")
-                    .desired_width(150.0),
-            );
-
-            ui.selectable_value(&mut self.status_filter, StatusFilter::All, "Todos");
-            ui.selectable_value(
-                &mut self.status_filter,
-                StatusFilter::Installed,
-                "Instalados",
-            );
-            ui.selectable_value(
-                &mut self.status_filter,
-                StatusFilter::Missing,
-                "Faltan",
-            );
-
-            egui::ComboBox::from_id_salt("category_combo")
-                .selected_text(self.category_filter.label())
-                .width(100.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.category_filter, CategoryFilter::All, "Todas");
-                    ui.selectable_value(
-                        &mut self.category_filter,
-                        CategoryFilter::CodingCli,
-                        "Coding CLI",
-                    );
-                    ui.selectable_value(
-                        &mut self.category_filter,
-                        CategoryFilter::PersonalGateway,
-                        "Personal",
-                    );
-                    ui.selectable_value(
-                        &mut self.category_filter,
-                        CategoryFilter::Autonomous,
-                        "Autónomo",
-                    );
-                });
-
+            // Bloque derecho compacto: búsqueda + categoría + carpeta + redetectar
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let btn = if busy { "..." } else { "Redetectar" };
-                if ui.add_enabled(!busy, egui::Button::new(btn)).clicked() {
+                ui.spacing_mut().item_spacing.x = 5.0;
+
+                if busy {
+                    ui.add_sized([26.0, 26.0], egui::Spinner::new().size(13.0))
+                        .on_hover_text("Escaneando y comprobando actualizaciones...");
+                } else if ui_icons::icon_button(
+                    ui,
+                    Icon::Refresh,
+                    26.0,
+                    Color32::from_rgb(51, 65, 85),
+                    None,
+                    true,
+                )
+                .on_hover_text("Redetectar y comprobar actualizaciones")
+                .clicked()
+                {
                     self.start_scan();
                 }
-                if busy {
-                    ui.add(egui::Spinner::new().size(13.0));
+
+                // Carpeta de trabajo como botón de icono desplegable
+                let folder_active = self
+                    .show_cwd_editor
+                    .then_some(Color32::from_rgb(219, 234, 254));
+                let folder_tip = format!("Carpeta de trabajo: {}", self.config.working_dir);
+                if ui_icons::icon_button(
+                    ui,
+                    Icon::Folder,
+                    26.0,
+                    if self.show_cwd_editor {
+                        Color32::from_rgb(37, 99, 235)
+                    } else {
+                        Color32::from_rgb(71, 85, 105)
+                    },
+                    folder_active,
+                    true,
+                )
+                .on_hover_text(folder_tip)
+                .clicked()
+                {
+                    self.show_cwd_editor = !self.show_cwd_editor;
                 }
 
-                let dir_w = (ui.available_width() - 36.0).clamp(110.0, 280.0);
-                let dir_resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.config.working_dir)
-                        .desired_width(dir_w)
-                        .hint_text("Carpeta de trabajo"),
-                );
-                if dir_resp
-                    .on_hover_text("Carpeta donde se abre la terminal al lanzar")
-                    .changed()
-                {
-                    self.config_dirty = true;
-                }
-                ui.label(
-                    RichText::new("cwd:")
-                        .size(11.0)
-                        .monospace()
-                        .color(Color32::from_rgb(100, 116, 139)),
-                );
+                // Selector compacto de categoría
+                egui::ComboBox::from_id_salt("category_combo")
+                    .selected_text(
+                        RichText::new(self.category_filter.label())
+                            .size(11.0)
+                            .color(Color32::from_rgb(51, 65, 85)),
+                    )
+                    .width(82.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.category_filter,
+                            CategoryFilter::All,
+                            "Todas",
+                        );
+                        ui.selectable_value(
+                            &mut self.category_filter,
+                            CategoryFilter::CodingCli,
+                            "Coding CLI",
+                        );
+                        ui.selectable_value(
+                            &mut self.category_filter,
+                            CategoryFilter::PersonalGateway,
+                            "Personal",
+                        );
+                        ui.selectable_value(
+                            &mut self.category_filter,
+                            CategoryFilter::Autonomous,
+                            "Autónomo",
+                        );
+                    });
+
+                // Buscador compacto con icono de lupa integrado
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(241, 245, 249))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui_icons::inline_icon(
+                                ui,
+                                Icon::Search,
+                                12.0,
+                                Color32::from_rgb(100, 116, 139),
+                                1.5,
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.search)
+                                    .frame(false)
+                                    .hint_text("Buscar...")
+                                    .desired_width(120.0),
+                            );
+                        });
+                    });
             });
         });
+
+        // Línea desplegable minimalista para editar la carpeta de trabajo solo si se solicita
+        if self.show_cwd_editor {
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui_icons::inline_icon(
+                    ui,
+                    Icon::Folder,
+                    12.0,
+                    Color32::from_rgb(100, 116, 139),
+                    1.4,
+                );
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.config.working_dir)
+                        .desired_width(ui.available_width() - 8.0)
+                        .hint_text("Carpeta donde se abrirá la terminal al lanzar"),
+                );
+                if resp.changed() {
+                    self.config_dirty = true;
+                }
+            });
+        }
     }
 
     fn render_agent_card(
@@ -421,22 +516,22 @@ impl AgentHubApp {
         } else if installed {
             Color32::from_rgb(134, 239, 172)
         } else {
-            Color32::from_rgb(213, 220, 230)
+            Color32::from_rgb(218, 224, 233)
         };
 
         let bg_color = if is_outdated {
             Color32::from_rgb(255, 251, 235)
         } else if installed {
-            Color32::from_rgb(240, 253, 244)
+            Color32::from_rgb(242, 253, 246)
         } else {
             Color32::WHITE
         };
 
         let pad_x: i8 = 10;
-        let pad_y: i8 = 7;
+        let pad_y: i8 = 8;
         let inner_w = (card_w - (pad_x as f32 * 2.0) - 2.0).max(200.0);
-        let logo_size = 34.0_f32;
-        let logo_frame_w = logo_size + 2.0 + 2.0; // inner margin 1 + stroke 1 por lado
+        let logo_size = 38.0_f32;
+        let logo_frame_w = logo_size + 4.0;
         let col_gap = 10.0_f32;
         let right_w = (inner_w - logo_frame_w - col_gap).max(120.0);
 
@@ -447,7 +542,7 @@ impl AgentHubApp {
                 egui::Frame::new()
                     .fill(bg_color)
                     .stroke(Stroke::new(1.0_f32, border_color))
-                    .corner_radius(CornerRadius::same(8))
+                    .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(pad_x, pad_y))
                     .show(ui, |ui| {
                         ui.set_min_width(inner_w);
@@ -456,18 +551,18 @@ impl AgentHubApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = col_gap;
 
-                            // Columna izquierda: logotipo cuadrado con borde sutil
+                            // Logotipo del agente
                             let texture_id = self.logos.get(ctx, spec.id).map(|t| t.id());
                             egui::Frame::new()
                                 .fill(Color32::from_rgb(248, 250, 252))
                                 .stroke(Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
-                                .corner_radius(CornerRadius::same(7))
+                                .corner_radius(CornerRadius::same(8))
                                 .inner_margin(Margin::same(1))
                                 .show(ui, |ui| {
                                     if let Some(tid) = texture_id {
                                         ui.add(
                                             egui::Image::new((tid, Vec2::splat(logo_size)))
-                                                .corner_radius(CornerRadius::same(6)),
+                                                .corner_radius(CornerRadius::same(7)),
                                         );
                                     } else {
                                         let (rect, _) = ui.allocate_exact_size(
@@ -484,17 +579,19 @@ impl AgentHubApp {
                                     }
                                 });
 
-                            // Columna derecha: ancho exacto fijo para alinear todos los controles
+                            // Columna derecha alineada al píxel
                             ui.allocate_ui_with_layout(
                                 Vec2::new(right_w, 0.0),
                                 Layout::top_down(Align::Min),
                                 |ui| {
                                     ui.set_min_width(right_w);
                                     ui.set_max_width(right_w);
-                                    ui.spacing_mut().item_spacing.y = 3.0;
+                                    ui.spacing_mut().item_spacing.y = 5.0;
 
-                                    // Línea 1: estado + nombre + versión/categoría + enlaces
+                                    // Fila 1: punto de estado + nombre + versión/badge + iconos de enlace
                                     ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 5.0;
+
                                         let dot_color = if is_outdated {
                                             Color32::from_rgb(234, 88, 12)
                                         } else if installed {
@@ -502,12 +599,20 @@ impl AgentHubApp {
                                         } else {
                                             Color32::from_rgb(148, 163, 184)
                                         };
-                                        let (dot_rect, _) = ui.allocate_exact_size(
-                                            Vec2::splat(7.0),
+                                        let dot_tip = if is_outdated {
+                                            "Instalado · actualización disponible"
+                                        } else if installed {
+                                            "Instalado"
+                                        } else {
+                                            "No instalado"
+                                        };
+                                        let (dot_rect, dot_resp) = ui.allocate_exact_size(
+                                            Vec2::splat(8.0),
                                             egui::Sense::hover(),
                                         );
                                         ui.painter()
-                                            .circle_filled(dot_rect.center(), 3.2, dot_color);
+                                            .circle_filled(dot_rect.center(), 3.4, dot_color);
+                                        dot_resp.on_hover_text(dot_tip);
 
                                         ui.label(
                                             RichText::new(spec.name)
@@ -515,27 +620,27 @@ impl AgentHubApp {
                                                 .strong()
                                                 .color(Color32::from_rgb(15, 23, 42)),
                                         )
-                                        .on_hover_text(spec.description);
-
-                                        let meta = if installed {
-                                            version
-                                                .as_deref()
-                                                .map(|v| v.chars().take(14).collect::<String>())
-                                                .unwrap_or_else(|| "instalado".to_string())
-                                        } else {
-                                            spec.category.label().to_string()
-                                        };
-                                        let meta_resp = ui.label(
-                                            RichText::new(meta)
-                                                .size(10.2)
-                                                .monospace()
-                                                .color(Color32::from_rgb(100, 116, 139)),
-                                        );
-                                        if let Some(ref p) = exe_path {
-                                            meta_resp.on_hover_text(p);
-                                        }
+                                        .on_hover_text(format!(
+                                            "{} · {}",
+                                            spec.category.label(),
+                                            spec.description
+                                        ));
 
                                         if installed {
+                                            let ver_short = version
+                                                .as_deref()
+                                                .map(|v| v.chars().take(14).collect::<String>())
+                                                .unwrap_or_else(|| "ok".to_string());
+                                            let ver_resp = ui.label(
+                                                RichText::new(ver_short)
+                                                    .size(10.0)
+                                                    .monospace()
+                                                    .color(Color32::from_rgb(100, 116, 139)),
+                                            );
+                                            if let Some(ref p) = exe_path {
+                                                ver_resp.on_hover_text(p);
+                                            }
+
                                             match &update_state {
                                                 Some(UpdateState::Outdated { latest }) => {
                                                     egui::Frame::new()
@@ -545,25 +650,36 @@ impl AgentHubApp {
                                                             Color32::from_rgb(251, 191, 36),
                                                         ))
                                                         .corner_radius(CornerRadius::same(8))
-                                                        .inner_margin(Margin::symmetric(5, 0))
+                                                        .inner_margin(Margin::symmetric(5, 1))
                                                         .show(ui, |ui| {
-                                                            ui.label(
-                                                                RichText::new(format!("↑ {latest}"))
-                                                                    .size(9.8)
-                                                                    .monospace()
-                                                                    .strong()
-                                                                    .color(Color32::from_rgb(
-                                                                        180, 83, 9,
-                                                                    )),
-                                                            );
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 2.0;
+                                                                ui_icons::inline_icon(
+                                                                    ui,
+                                                                    Icon::Update,
+                                                                    9.0,
+                                                                    Color32::from_rgb(180, 83, 9),
+                                                                    1.5,
+                                                                );
+                                                                ui.label(
+                                                                    RichText::new(latest)
+                                                                        .size(9.6)
+                                                                        .monospace()
+                                                                        .strong()
+                                                                        .color(Color32::from_rgb(
+                                                                            180, 83, 9,
+                                                                        )),
+                                                                );
+                                                            });
                                                         });
                                                 }
                                                 Some(UpdateState::UpToDate { latest }) => {
-                                                    ui.label(
-                                                        RichText::new("✓")
-                                                            .size(10.5)
-                                                            .strong()
-                                                            .color(Color32::from_rgb(22, 163, 74)),
+                                                    ui_icons::inline_icon(
+                                                        ui,
+                                                        Icon::Check,
+                                                        11.0,
+                                                        Color32::from_rgb(22, 163, 74),
+                                                        1.7,
                                                     )
                                                     .on_hover_text(format!("Al día ({latest})"));
                                                 }
@@ -574,26 +690,30 @@ impl AgentHubApp {
                                             }
                                         }
 
+                                        // Iconos de acciones secundarias a la derecha
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
+                                                ui.spacing_mut().item_spacing.x = 2.0;
+
                                                 let is_expanded =
                                                     self.expanded_advanced.contains(spec.id);
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("args").size(10.0).color(
-                                                                if is_expanded {
-                                                                    Color32::from_rgb(37, 99, 235)
-                                                                } else {
-                                                                    Color32::from_rgb(100, 116, 139)
-                                                                },
-                                                            ),
-                                                        )
-                                                        .frame(false),
-                                                    )
-                                                    .on_hover_text("Argumentos extra con {context}")
-                                                    .clicked()
+                                                let args_bg = is_expanded
+                                                    .then_some(Color32::from_rgb(219, 234, 254));
+                                                if ui_icons::icon_button(
+                                                    ui,
+                                                    Icon::Sliders,
+                                                    20.0,
+                                                    if is_expanded {
+                                                        Color32::from_rgb(37, 99, 235)
+                                                    } else {
+                                                        Color32::from_rgb(130, 144, 164)
+                                                    },
+                                                    args_bg,
+                                                    true,
+                                                )
+                                                .on_hover_text("Argumentos extra ({context})")
+                                                .clicked()
                                                 {
                                                     if is_expanded {
                                                         self.expanded_advanced.remove(spec.id);
@@ -602,35 +722,31 @@ impl AgentHubApp {
                                                     }
                                                 }
 
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("GH").size(10.0).color(
-                                                                Color32::from_rgb(71, 85, 105),
-                                                            ),
-                                                        )
-                                                        .frame(false),
-                                                    )
-                                                    .on_hover_text(spec.repo_url)
-                                                    .clicked()
+                                                if ui_icons::icon_button(
+                                                    ui,
+                                                    Icon::Code,
+                                                    20.0,
+                                                    Color32::from_rgb(110, 124, 144),
+                                                    None,
+                                                    true,
+                                                )
+                                                .on_hover_text(format!("GitHub · {}", spec.repo_url))
+                                                .clicked()
                                                 {
                                                     let _ = open::that(spec.repo_url);
                                                 }
 
                                                 if let Some(web) = spec.website_url {
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new(
-                                                                RichText::new("Web")
-                                                                    .size(10.0)
-                                                                    .color(Color32::from_rgb(
-                                                                        71, 85, 105,
-                                                                    )),
-                                                            )
-                                                            .frame(false),
-                                                        )
-                                                        .on_hover_text(web)
-                                                        .clicked()
+                                                    if ui_icons::icon_button(
+                                                        ui,
+                                                        Icon::Globe,
+                                                        20.0,
+                                                        Color32::from_rgb(110, 124, 144),
+                                                        None,
+                                                        true,
+                                                    )
+                                                    .on_hover_text(format!("Web · {web}"))
+                                                    .clicked()
                                                     {
                                                         let _ = open::that(web);
                                                     }
@@ -639,9 +755,7 @@ impl AgentHubApp {
                                         );
                                     });
 
-                                    ui.add_space(2.0);
-
-                                    // Línea 2: slider de contexto alineado + 3 botones fijos
+                                    // Fila 2: slider de contexto + 3 botones con icono
                                     let current_tokens =
                                         self.config.context_for(spec.id, spec.default_context);
                                     let mut preset_idx = nearest_preset_index(current_tokens);
@@ -649,9 +763,9 @@ impl AgentHubApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 5.0;
 
-                                        let btn_install_w = 56.0_f32;
-                                        let btn_update_w = 66.0_f32;
-                                        let btn_launch_w = 54.0_f32;
+                                        let btn_install_w = 68.0_f32;
+                                        let btn_update_w = 78.0_f32;
+                                        let btn_launch_w = 66.0_f32;
                                         let token_w = 34.0_f32;
                                         let reserved = btn_install_w
                                             + btn_update_w
@@ -659,7 +773,7 @@ impl AgentHubApp {
                                             + token_w
                                             + (5.0 * 4.0)
                                             + 8.0;
-                                        let slider_w = (right_w - reserved).max(48.0);
+                                        let slider_w = (right_w - reserved).max(46.0);
                                         ui.spacing_mut().slider_width = slider_w;
 
                                         let slider = egui::Slider::new(
@@ -670,7 +784,10 @@ impl AgentHubApp {
                                         .trailing_fill(true);
                                         if ui
                                             .add(slider)
-                                            .on_hover_text(spec.context_note)
+                                            .on_hover_text(format!(
+                                                "Ventana de contexto\n{}",
+                                                spec.context_note
+                                            ))
                                             .changed()
                                         {
                                             let selected = CONTEXT_PRESETS[preset_idx];
@@ -680,10 +797,10 @@ impl AgentHubApp {
 
                                         let selected_tokens = CONTEXT_PRESETS[preset_idx];
                                         ui.add_sized(
-                                            [token_w, 20.0],
+                                            [token_w, 22.0],
                                             egui::Label::new(
                                                 RichText::new(format_tokens(selected_tokens))
-                                                    .size(10.8)
+                                                    .size(10.5)
                                                     .monospace()
                                                     .strong()
                                                     .color(Color32::from_rgb(37, 99, 235)),
@@ -696,52 +813,55 @@ impl AgentHubApp {
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                                                let launch_btn = egui::Button::new(
-                                                    RichText::new("Lanzar")
-                                                        .size(11.0)
-                                                        .strong()
-                                                        .color(if installed {
-                                                            Color32::WHITE
-                                                        } else {
-                                                            Color32::from_rgb(148, 163, 184)
-                                                        }),
+                                                // Lanzar
+                                                let launch_resp = ui_icons::action_button(
+                                                    ui,
+                                                    Icon::Play,
+                                                    "Lanzar",
+                                                    Vec2::new(btn_launch_w, 23.0),
+                                                    if installed {
+                                                        Color32::from_rgb(22, 163, 74)
+                                                    } else {
+                                                        Color32::from_rgb(241, 245, 249)
+                                                    },
+                                                    if installed {
+                                                        Color32::WHITE
+                                                    } else {
+                                                        Color32::from_rgb(160, 170, 184)
+                                                    },
+                                                    if installed {
+                                                        Stroke::NONE
+                                                    } else {
+                                                        Stroke::new(
+                                                            1.0_f32,
+                                                            Color32::from_rgb(226, 232, 240),
+                                                        )
+                                                    },
+                                                    installed,
                                                 )
-                                                .fill(if installed {
-                                                    Color32::from_rgb(22, 163, 74)
-                                                } else {
-                                                    Color32::from_rgb(241, 245, 249)
-                                                })
-                                                .stroke(if installed {
-                                                    Stroke::NONE
-                                                } else {
-                                                    Stroke::new(
-                                                        1.0_f32,
-                                                        Color32::from_rgb(226, 232, 240),
-                                                    )
-                                                })
-                                                .min_size(Vec2::new(btn_launch_w, 22.0));
-                                                if ui
-                                                    .add_enabled(installed, launch_btn)
-                                                    .on_hover_text(format!(
+                                                .on_hover_text(if installed {
+                                                    format!(
                                                         "{}\n{}",
                                                         spec.launch_cmd, spec.context_note
-                                                    ))
-                                                    .on_disabled_hover_text("No detectado")
-                                                    .clicked()
-                                                {
+                                                    )
+                                                } else {
+                                                    "No detectado".to_string()
+                                                });
+                                                if installed && launch_resp.clicked() {
                                                     self.trigger_action(spec, AgentAction::Launch);
                                                 }
 
+                                                // Actualizar
                                                 let (update_fill, update_fg, update_stroke, update_tip) =
                                                     if !installed {
                                                         (
                                                             Color32::from_rgb(241, 245, 249),
-                                                            Color32::from_rgb(148, 163, 184),
+                                                            Color32::from_rgb(160, 170, 184),
                                                             Stroke::new(
                                                                 1.0_f32,
                                                                 Color32::from_rgb(226, 232, 240),
                                                             ),
-                                                            spec.update_cmd().to_string(),
+                                                            "Instala primero".to_string(),
                                                         )
                                                     } else if let Some(UpdateState::Outdated {
                                                         latest,
@@ -752,82 +872,75 @@ impl AgentHubApp {
                                                             Color32::WHITE,
                                                             Stroke::NONE,
                                                             format!(
-                                                                "Actualización disponible: {latest}\n{}",
+                                                                "Nueva versión {latest}\n{}",
                                                                 spec.update_cmd()
                                                             ),
                                                         )
                                                     } else {
                                                         (
-                                                            Color32::from_rgb(226, 232, 240),
+                                                            Color32::from_rgb(229, 234, 241),
                                                             Color32::from_rgb(71, 85, 105),
                                                             Stroke::new(
                                                                 1.0_f32,
-                                                                Color32::from_rgb(203, 213, 225),
+                                                                Color32::from_rgb(208, 216, 228),
                                                             ),
                                                             spec.update_cmd().to_string(),
                                                         )
                                                     };
-
-                                                let update_text = if is_outdated {
-                                                    RichText::new("Actualizar")
-                                                        .size(11.0)
-                                                        .strong()
-                                                        .color(update_fg)
-                                                } else {
-                                                    RichText::new("Actualizar")
-                                                        .size(11.0)
-                                                        .color(update_fg)
-                                                };
-
-                                                let update_btn = egui::Button::new(update_text)
-                                                    .fill(update_fill)
-                                                    .stroke(update_stroke)
-                                                    .min_size(Vec2::new(btn_update_w, 22.0));
-                                                if ui
-                                                    .add_enabled(installed, update_btn)
-                                                    .on_hover_text(update_tip)
-                                                    .on_disabled_hover_text("Instala primero")
-                                                    .clicked()
-                                                {
+                                                let update_resp = ui_icons::action_button(
+                                                    ui,
+                                                    Icon::Update,
+                                                    "Actualizar",
+                                                    Vec2::new(btn_update_w, 23.0),
+                                                    update_fill,
+                                                    update_fg,
+                                                    update_stroke,
+                                                    installed,
+                                                )
+                                                .on_hover_text(update_tip);
+                                                if installed && update_resp.clicked() {
                                                     self.trigger_action(spec, AgentAction::Update);
                                                 }
 
-                                                let install_btn = egui::Button::new(
-                                                    RichText::new("Instalar")
-                                                        .size(11.0)
-                                                        .color(if !installed {
-                                                            Color32::WHITE
-                                                        } else {
-                                                            Color32::from_rgb(148, 163, 184)
-                                                        }),
+                                                // Instalar
+                                                let install_resp = ui_icons::action_button(
+                                                    ui,
+                                                    Icon::Download,
+                                                    "Instalar",
+                                                    Vec2::new(btn_install_w, 23.0),
+                                                    if !installed {
+                                                        Color32::from_rgb(37, 99, 235)
+                                                    } else {
+                                                        Color32::from_rgb(241, 245, 249)
+                                                    },
+                                                    if !installed {
+                                                        Color32::WHITE
+                                                    } else {
+                                                        Color32::from_rgb(160, 170, 184)
+                                                    },
+                                                    if !installed {
+                                                        Stroke::NONE
+                                                    } else {
+                                                        Stroke::new(
+                                                            1.0_f32,
+                                                            Color32::from_rgb(226, 232, 240),
+                                                        )
+                                                    },
+                                                    !installed,
                                                 )
-                                                .fill(if !installed {
-                                                    Color32::from_rgb(37, 99, 235)
+                                                .on_hover_text(if !installed {
+                                                    spec.install_cmd().to_string()
                                                 } else {
-                                                    Color32::from_rgb(241, 245, 249)
-                                                })
-                                                .stroke(if !installed {
-                                                    Stroke::NONE
-                                                } else {
-                                                    Stroke::new(
-                                                        1.0_f32,
-                                                        Color32::from_rgb(226, 232, 240),
-                                                    )
-                                                })
-                                                .min_size(Vec2::new(btn_install_w, 22.0));
-                                                if ui
-                                                    .add_enabled(!installed, install_btn)
-                                                    .on_hover_text(spec.install_cmd())
-                                                    .on_disabled_hover_text("Ya instalado")
-                                                    .clicked()
-                                                {
+                                                    "Ya instalado".to_string()
+                                                });
+                                                if !installed && install_resp.clicked() {
                                                     self.trigger_action(spec, AgentAction::Install);
                                                 }
                                             },
                                         );
                                     });
 
-                                    // Args extra opcionales (solo cuando se expande)
+                                    // Args extra desplegable
                                     if self.expanded_advanced.contains(spec.id) {
                                         let mut extra =
                                             self.config.extra_args_for(spec.id).to_string();
@@ -866,9 +979,9 @@ impl eframe::App for AgentHubApp {
         egui::TopBottomPanel::top("top_panel")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(245, 247, 250))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(213, 220, 230)))
-                    .inner_margin(Margin::symmetric(16, 8)),
+                    .fill(Color32::from_rgb(248, 250, 252))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 233)))
+                    .inner_margin(Margin::symmetric(14, 7)),
             )
             .show(ctx, |ui| {
                 self.render_toolbar(ui);
@@ -878,8 +991,8 @@ impl eframe::App for AgentHubApp {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(229, 233, 240))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(213, 220, 230)))
-                    .inner_margin(Margin::symmetric(16, 5)),
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 221, 230)))
+                    .inner_margin(Margin::symmetric(14, 4)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -890,9 +1003,31 @@ impl eframe::App for AgentHubApp {
                             Color32::from_rgb(100, 116, 139)
                         };
                         ui.add(
-                            egui::Label::new(RichText::new(msg).size(11.0).color(color)).truncate(),
+                            egui::Label::new(RichText::new(msg).size(10.8).color(color)).truncate(),
                         );
                     }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let short_cwd = Path::new(&self.config.working_dir)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| self.config.working_dir.clone());
+                        ui.label(
+                            RichText::new(short_cwd)
+                                .size(10.5)
+                                .monospace()
+                                .color(Color32::from_rgb(120, 132, 150)),
+                        )
+                        .on_hover_text(&self.config.working_dir);
+                        ui_icons::inline_icon(
+                            ui,
+                            Icon::Folder,
+                            11.0,
+                            Color32::from_rgb(120, 132, 150),
+                            1.3,
+                        );
+                    });
                 });
             });
 
@@ -900,7 +1035,7 @@ impl eframe::App for AgentHubApp {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(236, 239, 244))
-                    .inner_margin(Margin::symmetric(16, 12)),
+                    .inner_margin(Margin::symmetric(14, 10)),
             )
             .show(ctx, |ui| {
                 let query = self.search.trim().to_ascii_lowercase();
@@ -915,9 +1050,14 @@ impl eframe::App for AgentHubApp {
                             .statuses
                             .get(spec.id)
                             .is_some_and(|s| s.installed);
+                        let outdated = matches!(
+                            self.updates.get(spec.id),
+                            Some(UpdateState::Outdated { .. })
+                        );
                         match self.status_filter {
                             StatusFilter::All => {}
                             StatusFilter::Installed if !installed => return false,
+                            StatusFilter::Outdated if !outdated => return false,
                             StatusFilter::Missing if installed => return false,
                             _ => {}
                         }
@@ -967,4 +1107,42 @@ impl eframe::App for AgentHubApp {
 
         self.persist_if_dirty();
     }
+}
+
+fn filter_pill(
+    ui: &mut egui::Ui,
+    text: &str,
+    active: bool,
+    active_bg: Color32,
+    active_fg: Color32,
+) -> egui::Response {
+    let font = FontId::proportional(11.0);
+    let fg = if active {
+        active_fg
+    } else {
+        Color32::from_rgb(71, 85, 105)
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
+    let size = Vec2::new(galley.size().x + 14.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let bg = if active {
+        active_bg
+    } else if resp.hovered() {
+        Color32::from_rgb(226, 232, 240)
+    } else {
+        Color32::from_rgb(238, 242, 246)
+    };
+    let stroke = if active {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235))
+    };
+    ui.painter()
+        .rect(rect, CornerRadius::same(11), bg, stroke, egui::StrokeKind::Inside);
+    let pos = egui::Pos2::new(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    ui.painter().galley(pos, galley, fg);
+    resp
 }

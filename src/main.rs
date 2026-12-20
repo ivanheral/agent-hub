@@ -6,6 +6,7 @@ mod config;
 mod detector;
 mod icons;
 mod runner;
+mod ui_icons;
 mod updater;
 
 use app::AgentHubApp;
