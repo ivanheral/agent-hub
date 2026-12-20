@@ -1,0 +1,101 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+/// Preferencias guardadas por cada agente.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentSettings {
+    pub context_tokens: u64,
+    #[serde(default)]
+    pub extra_args: String,
+}
+
+/// Configuración persistente de la aplicación.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub working_dir: String,
+    pub agents: HashMap<String, AgentSettings>,
+}
+
+impl AppConfig {
+    pub fn config_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|dir| dir.join("agent-hub").join("settings.json"))
+    }
+
+    pub fn load() -> Self {
+        let Some(path) = Self::config_path() else {
+            return Self::with_default_dir();
+        };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return Self::with_default_dir();
+        };
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_else(|_| Self::with_default_dir());
+        if cfg.working_dir.trim().is_empty() {
+            cfg.working_dir = default_working_dir();
+        }
+        cfg
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_path()
+            .ok_or_else(|| "No se pudo determinar la carpeta de configuración.".to_string())?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("No se pudo crear {}: {err}", parent.display()))?;
+        }
+        let data = serde_json::to_string_pretty(self)
+            .map_err(|err| format!("No se pudo serializar la configuración: {err}"))?;
+        fs::write(&path, data)
+            .map_err(|err| format!("No se pudo guardar {}: {err}", path.display()))?;
+        Ok(())
+    }
+
+    pub fn context_for(&self, agent_id: &str, default_context: u64) -> u64 {
+        self.agents
+            .get(agent_id)
+            .map(|s| s.context_tokens)
+            .unwrap_or(default_context)
+    }
+
+    pub fn extra_args_for(&self, agent_id: &str) -> &str {
+        self.agents
+            .get(agent_id)
+            .map(|s| s.extra_args.as_str())
+            .unwrap_or("")
+    }
+
+    pub fn set_context(&mut self, agent_id: &str, tokens: u64) {
+        self.agents
+            .entry(agent_id.to_string())
+            .and_modify(|s| s.context_tokens = tokens)
+            .or_insert_with(|| AgentSettings {
+                context_tokens: tokens,
+                extra_args: String::new(),
+            });
+    }
+
+    pub fn set_extra_args(&mut self, agent_id: &str, default_context: u64, args: String) {
+        self.agents
+            .entry(agent_id.to_string())
+            .and_modify(|s| s.extra_args = args.clone())
+            .or_insert_with(|| AgentSettings {
+                context_tokens: default_context,
+                extra_args: args,
+            });
+    }
+
+    fn with_default_dir() -> Self {
+        Self {
+            working_dir: default_working_dir(),
+            agents: HashMap::new(),
+        }
+    }
+}
+
+fn default_working_dir() -> String {
+    std::env::current_dir()
+        .or_else(|_| dirs::home_dir().ok_or_else(|| std::io::Error::other("no home")))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
