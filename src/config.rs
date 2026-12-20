@@ -29,13 +29,31 @@ pub struct AgentSettings {
     pub extra_args: String,
 }
 
+fn default_global_context() -> u64 {
+    crate::catalog::DEFAULT_CONTEXT_TOKENS
+}
+
 /// Configuración persistente de la aplicación.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub working_dir: String,
     #[serde(default)]
     pub launch_shell: LaunchShell,
+    #[serde(default = "default_global_context")]
+    pub global_context_tokens: u64,
+    #[serde(default)]
     pub agents: HashMap<String, AgentSettings>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            working_dir: String::new(),
+            launch_shell: LaunchShell::PowerShell,
+            global_context_tokens: default_global_context(),
+            agents: HashMap::new(),
+        }
+    }
 }
 
 impl AppConfig {
@@ -79,13 +97,6 @@ impl AppConfig {
         Ok(())
     }
 
-    pub fn context_for(&self, agent_id: &str, default_context: u64) -> u64 {
-        self.agents
-            .get(agent_id)
-            .map(|s| s.context_tokens)
-            .unwrap_or(default_context)
-    }
-
     pub fn extra_args_for(&self, agent_id: &str) -> &str {
         self.agents
             .get(agent_id)
@@ -93,22 +104,13 @@ impl AppConfig {
             .unwrap_or("")
     }
 
-    pub fn set_context(&mut self, agent_id: &str, tokens: u64) {
-        self.agents
-            .entry(agent_id.to_string())
-            .and_modify(|s| s.context_tokens = tokens)
-            .or_insert_with(|| AgentSettings {
-                context_tokens: tokens,
-                extra_args: String::new(),
-            });
-    }
-
-    pub fn set_extra_args(&mut self, agent_id: &str, default_context: u64, args: String) {
+    pub fn set_extra_args(&mut self, agent_id: &str, args: String) {
+        let ctx = self.global_context_tokens;
         self.agents
             .entry(agent_id.to_string())
             .and_modify(|s| s.extra_args = args.clone())
             .or_insert_with(|| AgentSettings {
-                context_tokens: default_context,
+                context_tokens: ctx,
                 extra_args: args,
             });
     }
@@ -117,6 +119,7 @@ impl AppConfig {
         Self {
             working_dir: default_working_dir(),
             launch_shell: LaunchShell::PowerShell,
+            global_context_tokens: default_global_context(),
             agents: HashMap::new(),
         }
     }

@@ -190,12 +190,11 @@ pub fn icon_button(
     resp
 }
 
-/// Botón compacto con icono + etiqueta centrados (Instalar / Actualizar / Lanzar).
-pub fn action_button(
+/// Botón cuadrado relleno solo con icono (para acciones principales compactas).
+pub fn filled_icon_button(
     ui: &mut Ui,
     icon: Icon,
-    label: &str,
-    size: Vec2,
+    box_size: f32,
     fill: Color32,
     fg: Color32,
     stroke: Stroke,
@@ -206,32 +205,16 @@ pub fn action_button(
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), sense);
     let effective_fill = if enabled && resp.hovered() {
-        brighten(fill, -12)
+        brighten(fill, -14)
     } else {
         fill
     };
     ui.painter()
         .rect(rect, CornerRadius::same(6), effective_fill, stroke, egui::StrokeKind::Inside);
-
-    let font = egui::FontId::proportional(10.8);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
-    let icon_sz = 11.0_f32;
-    let gap = 4.0_f32;
-    let total_w = icon_sz + gap + galley.size().x;
-    let start_x = rect.center().x - total_w * 0.5;
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(start_x + icon_sz * 0.5, rect.center().y),
-        Vec2::splat(icon_sz),
-    );
-    paint(ui.painter(), icon_rect, icon, fg, 1.4);
-    let text_pos = Pos2::new(
-        start_x + icon_sz + gap,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    ui.painter().galley(text_pos, galley, fg);
+    let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.56));
+    paint(ui.painter(), inner, icon, fg, 1.55);
     resp
 }
 
