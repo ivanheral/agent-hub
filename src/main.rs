@@ -27,8 +27,8 @@ fn load_app_icon() -> Option<egui::IconData> {
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Agent Hub")
-        .with_inner_size([1180.0, 520.0])
-        .with_min_inner_size([780.0, 400.0]);
+        .with_inner_size([920.0, 780.0])
+        .with_min_inner_size([780.0, 440.0]);
 
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);

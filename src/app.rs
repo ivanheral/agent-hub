@@ -1236,10 +1236,9 @@ impl eframe::App for AgentHubApp {
 
                 let avail_w = ui.available_width();
                 let scrollbar_gutter = 14.0_f32;
-                let gap = 6.0_f32;
-                let cols: usize = if avail_w >= 680.0 { 2 } else { 1 };
-                let usable_w = (avail_w - scrollbar_gutter).max(320.0);
-                let card_w = ((usable_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+                let gap = 5.0_f32;
+                let cols: usize = 1;
+                let card_w = (avail_w - scrollbar_gutter).max(320.0);
 
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
