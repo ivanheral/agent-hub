@@ -4,6 +4,7 @@ mod app;
 mod catalog;
 mod config;
 mod detector;
+mod icons;
 mod runner;
 
 use app::AgentHubApp;
@@ -12,9 +13,9 @@ use eframe::egui;
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Agent Hub — Lanzador de agentes locales")
-            .with_inner_size([1060.0, 760.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_title("Agent Hub")
+            .with_inner_size([1180.0, 720.0])
+            .with_min_inner_size([740.0, 480.0]),
         ..Default::default()
     };
 

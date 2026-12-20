@@ -108,6 +108,40 @@ fn quote_for_shell(value: &str) -> String {
     }
 }
 
+#[cfg(any(windows, test))]
+fn encode_powershell_command(script: &str) -> String {
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    base64_encode(&bytes)
+}
+
+#[cfg(any(windows, test))]
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 #[cfg(windows)]
 fn spawn_in_terminal(
     banner: &str,
@@ -116,29 +150,49 @@ fn spawn_in_terminal(
     context_tokens: u64,
 ) -> Result<(), String> {
     let script = format!(
-        "$env:AGENT_HUB_CONTEXT_TOKENS = '{context_tokens}'; \
-         $env:OLLAMA_CONTEXT_LENGTH = '{context_tokens}'; \
-         $env:NUM_CTX = '{context_tokens}'; \
-         Set-Location -LiteralPath {}; \
-         Write-Host {} -ForegroundColor Cyan; \
-         Write-Host 'OLLAMA_CONTEXT_LENGTH={context_tokens} | AGENT_HUB_CONTEXT_TOKENS={context_tokens}' -ForegroundColor DarkGray; \
-         Write-Host ''; \
-         {command_line}",
+        "$env:AGENT_HUB_CONTEXT_TOKENS = '{context_tokens}'\n\
+         $env:OLLAMA_CONTEXT_LENGTH = '{context_tokens}'\n\
+         $env:NUM_CTX = '{context_tokens}'\n\
+         Set-Location -LiteralPath {}\n\
+         Write-Host {} -ForegroundColor Cyan\n\
+         Write-Host 'OLLAMA_CONTEXT_LENGTH={context_tokens} | AGENT_HUB_CONTEXT_TOKENS={context_tokens}' -ForegroundColor DarkGray\n\
+         Write-Host ''\n\
+         {command_line}\n",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
+    // `-EncodedCommand` evita que Windows Terminal (`wt.exe`) interprete `;` o comillas
+    // del comando como separadores de pestañas/paneles.
+    let encoded = encode_powershell_command(&script);
 
     // Preferimos Windows Terminal si está instalado; si no, abrimos consola de PowerShell.
     if which::which("wt").is_ok() {
         Command::new("wt")
-            .args(["-d", working_dir, "powershell", "-NoExit", "-Command", &script])
+            .args([
+                "-d",
+                working_dir,
+                "powershell.exe",
+                "-NoLogo",
+                "-NoExit",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &encoded,
+            ])
             .spawn()
             .map_err(|err| format!("No se pudo abrir Windows Terminal: {err}"))?;
         return Ok(());
     }
 
-    Command::new("powershell")
-        .args(["-NoExit", "-Command", &script])
+    Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoExit",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &encoded,
+        ])
         .current_dir(working_dir)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
@@ -204,4 +258,20 @@ fn spawn_in_terminal(
     }
 
     Err("No se encontró un emulador de terminal compatible en Linux.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_powershell_command_without_shell_metachars() {
+        let encoded = encode_powershell_command("irm https://example.com/a.ps1 | iex; echo ok");
+        assert!(!encoded.is_empty());
+        assert!(!encoded.contains(';'));
+        assert!(!encoded.contains(' '));
+        assert!(!encoded.contains('"'));
+        // UTF-16LE base64 de "A" ([0x41, 0x00]) es "QQA="
+        assert_eq!(encode_powershell_command("A"), "QQA=");
+    }
 }
