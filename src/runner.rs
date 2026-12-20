@@ -143,14 +143,33 @@ fn base64_encode(input: &[u8]) -> String {
 }
 
 #[cfg(windows)]
+fn preferred_powershell() -> &'static str {
+    if which::which("pwsh").is_ok() {
+        "pwsh.exe"
+    } else {
+        "powershell.exe"
+    }
+}
+
+#[cfg(windows)]
 fn spawn_in_terminal(
     banner: &str,
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
 ) -> Result<(), String> {
+    let shell = preferred_powershell();
+    // Si caemos a Windows PowerShell 5.1 tras heredarse PSModulePath de PowerShell 7,
+    // cmdlets integrados como `Get-FileHash` pueden no encontrarse sin limpiar/cargar el módulo.
+    let module_bootstrap = if shell == "powershell.exe" {
+        "if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { $env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue }\n"
+    } else {
+        ""
+    };
+
     let script = format!(
-        "$env:AGENT_HUB_CONTEXT_TOKENS = '{context_tokens}'\n\
+        "{module_bootstrap}\
+         $env:AGENT_HUB_CONTEXT_TOKENS = '{context_tokens}'\n\
          $env:OLLAMA_CONTEXT_LENGTH = '{context_tokens}'\n\
          $env:NUM_CTX = '{context_tokens}'\n\
          Set-Location -LiteralPath {}\n\
@@ -168,10 +187,11 @@ fn spawn_in_terminal(
     // Preferimos Windows Terminal si está instalado; si no, abrimos consola de PowerShell.
     if which::which("wt").is_ok() {
         Command::new("wt")
+            .env_remove("PSModulePath")
             .args([
                 "-d",
                 working_dir,
-                "powershell.exe",
+                shell,
                 "-NoLogo",
                 "-NoExit",
                 "-ExecutionPolicy",
@@ -184,7 +204,8 @@ fn spawn_in_terminal(
         return Ok(());
     }
 
-    Command::new("powershell.exe")
+    Command::new(shell)
+        .env_remove("PSModulePath")
         .args([
             "-NoLogo",
             "-NoExit",
@@ -196,7 +217,7 @@ fn spawn_in_terminal(
         .current_dir(working_dir)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
-        .map_err(|err| format!("No se pudo abrir PowerShell: {err}"))?;
+        .map_err(|err| format!("No se pudo abrir {shell}: {err}"))?;
 
     Ok(())
 }
