@@ -56,16 +56,6 @@ pub enum AgentCategory {
     Autonomous,
 }
 
-impl AgentCategory {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::CodingCli => "Coding CLI",
-            Self::PersonalGateway => "Personal / Gateway",
-            Self::Autonomous => "Autónomo",
-        }
-    }
-}
-
 /// Fuente remota para comprobar si un agente instalado tiene una nueva versión.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "package")]

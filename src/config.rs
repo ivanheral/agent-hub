@@ -1,3 +1,4 @@
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -42,6 +43,8 @@ pub struct AppConfig {
     #[serde(default = "default_global_context")]
     pub global_context_tokens: u64,
     #[serde(default)]
+    pub language: Option<Language>,
+    #[serde(default)]
     pub agents: HashMap<String, AgentSettings>,
 }
 
@@ -51,6 +54,7 @@ impl Default for AppConfig {
             working_dir: String::new(),
             launch_shell: LaunchShell::PowerShell,
             global_context_tokens: default_global_context(),
+            language: None,
             agents: HashMap::new(),
         }
     }
@@ -120,6 +124,7 @@ impl AppConfig {
             working_dir: default_working_dir(),
             launch_shell: LaunchShell::PowerShell,
             global_context_tokens: default_global_context(),
+            language: None,
             agents: HashMap::new(),
         }
     }

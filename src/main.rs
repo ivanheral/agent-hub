@@ -5,6 +5,7 @@ mod catalog;
 mod config;
 mod context_sync;
 mod detector;
+mod i18n;
 mod icons;
 mod runner;
 mod ui_icons;
