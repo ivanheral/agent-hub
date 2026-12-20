@@ -146,6 +146,7 @@ impl AgentHubApp {
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(6.0, 4.0);
         style.spacing.button_padding = Vec2::new(7.0, 3.0);
+        style.spacing.interact_size.y = 18.0;
         style.spacing.slider_width = 96.0;
         ctx.set_style(style);
     }
@@ -690,12 +691,12 @@ impl AgentHubApp {
             Color32::WHITE
         };
 
-        let pad_x: i8 = 10;
-        let pad_y: i8 = 8;
+        let pad_x: i8 = 9;
+        let pad_y: i8 = 4;
         let inner_w = (card_w - (pad_x as f32 * 2.0) - 2.0).max(200.0);
-        let logo_size = 38.0_f32;
+        let logo_size = 28.0_f32;
         let logo_frame_w = logo_size + 4.0;
-        let col_gap = 10.0_f32;
+        let col_gap = 8.0_f32;
         let right_w = (inner_w - logo_frame_w - col_gap).max(120.0);
 
         ui.allocate_ui_with_layout(
@@ -751,7 +752,7 @@ impl AgentHubApp {
                                 |ui| {
                                     ui.set_min_width(right_w);
                                     ui.set_max_width(right_w);
-                                    ui.spacing_mut().item_spacing.y = 5.0;
+                                    ui.spacing_mut().item_spacing.y = 2.0;
 
                                     // Fila 1: punto de estado + nombre + versión/badge + iconos de enlace
                                     ui.horizontal(|ui| {
@@ -867,7 +868,7 @@ impl AgentHubApp {
                                                 if ui_icons::icon_button(
                                                     ui,
                                                     Icon::Sliders,
-                                                    20.0,
+                                                    17.0,
                                                     if is_expanded {
                                                         Color32::from_rgb(37, 99, 235)
                                                     } else {
@@ -893,7 +894,7 @@ impl AgentHubApp {
                                                     if ui_icons::icon_button(
                                                         ui,
                                                         Icon::Trash,
-                                                        20.0,
+                                                        17.0,
                                                         Color32::from_rgb(220, 38, 38),
                                                         None,
                                                         true,
@@ -928,7 +929,7 @@ impl AgentHubApp {
                                                 if ui_icons::icon_button(
                                                     ui,
                                                     Icon::Code,
-                                                    20.0,
+                                                    17.0,
                                                     Color32::from_rgb(110, 124, 144),
                                                     None,
                                                     true,
@@ -943,7 +944,7 @@ impl AgentHubApp {
                                                     if ui_icons::icon_button(
                                                         ui,
                                                         Icon::Globe,
-                                                        20.0,
+                                                        17.0,
                                                         Color32::from_rgb(110, 124, 144),
                                                         None,
                                                         true,
@@ -1000,7 +1001,7 @@ impl AgentHubApp {
 
                                         let selected_tokens = CONTEXT_PRESETS[preset_idx];
                                         ui.add_sized(
-                                            [token_w, 22.0],
+                                            [token_w, 19.0],
                                             egui::Label::new(
                                                 RichText::new(format_tokens(selected_tokens))
                                                     .size(10.5)
@@ -1020,7 +1021,7 @@ impl AgentHubApp {
                                                     ui,
                                                     Icon::Play,
                                                     "Lanzar",
-                                                    Vec2::new(btn_launch_w, 23.0),
+                                                    Vec2::new(btn_launch_w, 19.0),
                                                     if installed {
                                                         Color32::from_rgb(22, 163, 74)
                                                     } else {
@@ -1092,7 +1093,7 @@ impl AgentHubApp {
                                                     ui,
                                                     Icon::Update,
                                                     "Actualizar",
-                                                    Vec2::new(btn_update_w, 23.0),
+                                                    Vec2::new(btn_update_w, 19.0),
                                                     update_fill,
                                                     update_fg,
                                                     update_stroke,
@@ -1107,7 +1108,7 @@ impl AgentHubApp {
                                                     ui,
                                                     Icon::Download,
                                                     "Instalar",
-                                                    Vec2::new(btn_install_w, 23.0),
+                                                    Vec2::new(btn_install_w, 19.0),
                                                     if !installed {
                                                         Color32::from_rgb(37, 99, 235)
                                                     } else {
@@ -1235,7 +1236,7 @@ impl eframe::App for AgentHubApp {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(236, 239, 244))
-                    .inner_margin(Margin::symmetric(14, 10)),
+                    .inner_margin(Margin::symmetric(14, 7)),
             )
             .show(ctx, |ui| {
                 let query = self.search.trim().to_ascii_lowercase();
@@ -1273,7 +1274,7 @@ impl eframe::App for AgentHubApp {
 
                 let avail_w = ui.available_width();
                 let scrollbar_gutter = 14.0_f32;
-                let gap = 10.0_f32;
+                let gap = 6.0_f32;
                 let cols: usize = if avail_w >= 680.0 { 2 } else { 1 };
                 let usable_w = (avail_w - scrollbar_gutter).max(320.0);
                 let card_w = ((usable_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
