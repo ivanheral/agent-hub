@@ -59,6 +59,16 @@ Ejecutar tests unitarios:
 cargo test
 ```
 
+## Generar instalador de Windows (Inno Setup)
+
+Con [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado (`winget install JRSoftware.InnoSetup`):
+
+```powershell
+.\installer\build-installer.ps1
+```
+
+Genera `dist\AgentHub-Setup-0.1.0.exe` con el icono `assets\icon.ico` embebido tanto en el instalador como en `agent-hub.exe`.
+
 ## Estructura del proyecto
 
 ```text

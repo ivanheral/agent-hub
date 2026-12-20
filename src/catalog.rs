@@ -128,7 +128,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://pi.dev/install.sh | sh",
             update_unix: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
             launch_cmd: "pi",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -146,7 +146,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://hermesagent.com/install.sh | bash",
             update_unix: "curl -fsSL https://hermesagent.com/install.sh | bash",
             launch_cmd: "hermes",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -164,7 +164,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://opencode.ai/v2/install | bash",
             update_unix: "curl -fsSL https://opencode.ai/v2/install | bash",
             launch_cmd: "opencode",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -200,7 +200,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
             update_unix: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
             launch_cmd: "goose session",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -218,7 +218,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "go install github.com/charmbracelet/crush@latest",
             update_unix: "go install github.com/charmbracelet/crush@latest",
             launch_cmd: "crush",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -236,7 +236,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "npm install -g @openai/codex",
             update_unix: "npm install -g @openai/codex@latest",
             launch_cmd: "codex",
-            default_context: 200_000,
+            default_context: 65_536,
             context_note: "Exporta AGENT_HUB_CONTEXT_TOKENS (y OLLAMA_CONTEXT_LENGTH para proveedores locales).",
         },
         AgentSpec {
@@ -254,7 +254,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "npm install -g @google/gemini-cli",
             update_unix: "npm install -g @google/gemini-cli@latest",
             launch_cmd: "gemini",
-            default_context: 1_048_576,
+            default_context: 65_536,
             context_note: "Exporta AGENT_HUB_CONTEXT_TOKENS (los modelos Gemini admiten hasta 1M de tokens).",
         },
         AgentSpec {
@@ -272,7 +272,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "npm install -g @anthropic-ai/claude-code",
             update_unix: "npm install -g @anthropic-ai/claude-code@latest",
             launch_cmd: "claude",
-            default_context: 200_000,
+            default_context: 65_536,
             context_note: "Exporta AGENT_HUB_CONTEXT_TOKENS al iniciar la sesión.",
         },
         AgentSpec {
@@ -290,7 +290,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
             update_unix: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
             launch_cmd: "qwen",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -308,7 +308,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
             update_unix: "uv tool upgrade mistral-vibe",
             launch_cmd: "vibe",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -326,7 +326,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
             update_unix: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
             launch_cmd: "kimi",
-            default_context: 200_000,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -344,7 +344,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "curl -fsSL https://openclaw.ai/install.sh | bash",
             update_unix: "curl -fsSL https://openclaw.ai/install.sh | bash",
             launch_cmd: "openclaw",
-            default_context: 131_072,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
         AgentSpec {
@@ -416,7 +416,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             install_unix: "uv tool install open-interpreter",
             update_unix: "uv tool upgrade open-interpreter",
             launch_cmd: "interpreter",
-            default_context: 32_768,
+            default_context: 65_536,
             context_note: "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
         },
     ]
