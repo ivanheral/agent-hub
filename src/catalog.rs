@@ -59,6 +59,14 @@ impl AgentCategory {
     }
 }
 
+/// Fuente remota para comprobar si un agente instalado tiene una nueva versión.
+#[derive(Debug, Clone, Copy)]
+pub enum VersionSource {
+    Npm(&'static str),
+    PyPi(&'static str),
+    GitHub(&'static str),
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentSpec {
     pub id: &'static str,
@@ -69,6 +77,7 @@ pub struct AgentSpec {
     pub version_args: &'static [&'static str],
     pub repo_url: &'static str,
     pub website_url: Option<&'static str>,
+    pub version_source: VersionSource,
     pub install_win: &'static str,
     pub update_win: &'static str,
     pub install_unix: &'static str,
@@ -79,6 +88,11 @@ pub struct AgentSpec {
 }
 
 impl AgentSpec {
+    pub fn github_slug(&self) -> Option<&'static str> {
+        self.repo_url
+            .strip_prefix("https://github.com/")
+            .map(|s| s.trim_end_matches('/'))
+    }
     pub fn install_cmd(&self) -> &'static str {
         if cfg!(windows) {
             self.install_win
@@ -108,6 +122,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/earendil-works/pi",
             website_url: Some("https://pi.dev"),
+            version_source: VersionSource::Npm("@earendil-works/pi-coding-agent"),
             install_win: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
             update_win: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
             install_unix: "curl -fsSL https://pi.dev/install.sh | sh",
@@ -125,6 +140,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/NousResearch/hermes-agent",
             website_url: Some("https://hermes-agent.ai"),
+            version_source: VersionSource::GitHub("NousResearch/hermes-agent"),
             install_win: "iex (irm https://hermesagent.com/install.ps1)",
             update_win: "iex (irm https://hermesagent.com/install.ps1)",
             install_unix: "curl -fsSL https://hermesagent.com/install.sh | bash",
@@ -142,6 +158,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/anomalyco/opencode",
             website_url: Some("https://opencode.ai"),
+            version_source: VersionSource::Npm("@opencode/cli"),
             install_win: "npm install -g @opencode/cli",
             update_win: "npm install -g @opencode/cli@latest",
             install_unix: "curl -fsSL https://opencode.ai/v2/install | bash",
@@ -159,6 +176,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/Aider-AI/aider",
             website_url: Some("https://aider.chat"),
+            version_source: VersionSource::PyPi("aider-chat"),
             install_win: "powershell -ExecutionPolicy ByPass -c \"irm https://aider.chat/install.ps1 | iex\"",
             update_win: "uv tool upgrade aider-chat",
             install_unix: "curl -LsSf https://aider.chat/install.sh | sh",
@@ -176,6 +194,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/aaif-goose/goose",
             website_url: Some("https://goose-docs.ai"),
+            version_source: VersionSource::GitHub("aaif-goose/goose"),
             install_win: "if (Get-Command bash -ErrorAction SilentlyContinue) { bash -c 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash' } else { Write-Host 'Instala Git Bash o descarga el binario desde GitHub Releases.'; Start-Process 'https://github.com/aaif-goose/goose/releases' }",
             update_win: "if (Get-Command bash -ErrorAction SilentlyContinue) { bash -c 'curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash' } else { Start-Process 'https://github.com/aaif-goose/goose/releases' }",
             install_unix: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
@@ -193,6 +212,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/charmbracelet/crush",
             website_url: None,
+            version_source: VersionSource::GitHub("charmbracelet/crush"),
             install_win: "go install github.com/charmbracelet/crush@latest",
             update_win: "go install github.com/charmbracelet/crush@latest",
             install_unix: "go install github.com/charmbracelet/crush@latest",
@@ -210,6 +230,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/openai/codex",
             website_url: None,
+            version_source: VersionSource::Npm("@openai/codex"),
             install_win: "npm install -g @openai/codex",
             update_win: "npm install -g @openai/codex@latest",
             install_unix: "npm install -g @openai/codex",
@@ -227,6 +248,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/google-gemini/gemini-cli",
             website_url: Some("https://geminicli.com"),
+            version_source: VersionSource::Npm("@google/gemini-cli"),
             install_win: "npm install -g @google/gemini-cli",
             update_win: "npm install -g @google/gemini-cli@latest",
             install_unix: "npm install -g @google/gemini-cli",
@@ -244,6 +266,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/anthropics/claude-code",
             website_url: None,
+            version_source: VersionSource::Npm("@anthropic-ai/claude-code"),
             install_win: "npm install -g @anthropic-ai/claude-code",
             update_win: "npm install -g @anthropic-ai/claude-code@latest",
             install_unix: "npm install -g @anthropic-ai/claude-code",
@@ -261,6 +284,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/QwenLM/qwen-code",
             website_url: None,
+            version_source: VersionSource::Npm("@qwen-code/qwen-code"),
             install_win: "irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex",
             update_win: "irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex",
             install_unix: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
@@ -278,6 +302,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/mistralai/mistral-vibe",
             website_url: None,
+            version_source: VersionSource::PyPi("mistral-vibe"),
             install_win: "uv tool install mistral-vibe",
             update_win: "uv tool upgrade mistral-vibe",
             install_unix: "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
@@ -295,6 +320,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/MoonshotAI/kimi-code",
             website_url: None,
+            version_source: VersionSource::GitHub("MoonshotAI/kimi-code"),
             install_win: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
             update_win: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
             install_unix: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
@@ -312,6 +338,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/openclaw/openclaw",
             website_url: Some("https://openclaw.ai"),
+            version_source: VersionSource::Npm("openclaw"),
             install_win: "irm https://openclaw.ai/install.ps1 | iex",
             update_win: "npm install -g openclaw@latest",
             install_unix: "curl -fsSL https://openclaw.ai/install.sh | bash",
@@ -329,6 +356,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/zeroclaw-labs/zeroclaw",
             website_url: None,
+            version_source: VersionSource::GitHub("zeroclaw-labs/zeroclaw"),
             install_win: "cargo install zeroclaw",
             update_win: "cargo install zeroclaw --force",
             install_unix: "curl -LsSf https://raw.githubusercontent.com/zeroclaw-labs/zeroclaw/master/install.sh | bash",
@@ -346,6 +374,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/nanocoai/nanoclaw",
             website_url: None,
+            version_source: VersionSource::GitHub("nanocoai/nanoclaw"),
             install_win: "git clone https://github.com/nanocoai/nanoclaw.git; Start-Process 'https://github.com/nanocoai/nanoclaw#readme'",
             update_win: "if (Test-Path 'nanoclaw/.git') { git -C nanoclaw pull } else { Start-Process 'https://github.com/nanocoai/nanoclaw' }",
             install_unix: "git clone https://github.com/nanocoai/nanoclaw.git && cd nanoclaw && bash nanoclaw.sh",
@@ -363,6 +392,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/HKUDS/nanobot",
             website_url: None,
+            version_source: VersionSource::PyPi("nanobot-ai"),
             install_win: "irm https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.ps1 | iex",
             update_win: "uv tool upgrade nanobot-ai",
             install_unix: "curl -fsSL https://raw.githubusercontent.com/HKUDS/nanobot/main/scripts/install.sh | sh",
@@ -380,6 +410,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             version_args: &["--version"],
             repo_url: "https://github.com/openinterpreter/openinterpreter",
             website_url: None,
+            version_source: VersionSource::PyPi("open-interpreter"),
             install_win: "uv tool install open-interpreter",
             update_win: "uv tool upgrade open-interpreter",
             install_unix: "uv tool install open-interpreter",

@@ -5,6 +5,7 @@ use crate::config::AppConfig;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::icons::LogoCache;
 use crate::runner::{AgentAction, run_action};
+use crate::updater::{UpdateState, check_update};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Vec2,
 };
@@ -50,6 +51,7 @@ impl CategoryFilter {
 pub struct AgentHubApp {
     catalog: Vec<AgentSpec>,
     statuses: HashMap<&'static str, AgentStatus>,
+    updates: HashMap<&'static str, UpdateState>,
     logos: LogoCache,
     config: AppConfig,
     search: String,
@@ -57,6 +59,8 @@ pub struct AgentHubApp {
     category_filter: CategoryFilter,
     expanded_advanced: HashSet<&'static str>,
     scan_rx: Option<Receiver<Vec<AgentStatus>>>,
+    update_rx: Option<Receiver<(&'static str, UpdateState)>>,
+    pending_update_checks: usize,
     scanning: bool,
     config_dirty: bool,
     feedback: Option<(String, bool)>,
@@ -70,6 +74,7 @@ impl AgentHubApp {
         let mut app = Self {
             catalog,
             statuses: HashMap::new(),
+            updates: HashMap::new(),
             logos: LogoCache::default(),
             config,
             search: String::new(),
@@ -77,6 +82,8 @@ impl AgentHubApp {
             category_filter: CategoryFilter::All,
             expanded_advanced: HashSet::new(),
             scan_rx: None,
+            update_rx: None,
+            pending_update_checks: 0,
             scanning: false,
             config_dirty: false,
             feedback: Some(("Escaneando agentes instalados...".to_string(), false)),
@@ -127,6 +134,10 @@ impl AgentHubApp {
         if self.scanning {
             return;
         }
+        self.updates.clear();
+        self.update_rx = None;
+        self.pending_update_checks = 0;
+
         let catalog_clone = self.catalog.clone();
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
@@ -137,31 +148,105 @@ impl AgentHubApp {
         });
     }
 
-    fn poll_scan(&mut self, ctx: &egui::Context) {
-        if !self.scanning {
-            return;
+    fn start_update_checks(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let mut count = 0;
+
+        for spec in &self.catalog {
+            let Some(status) = self.statuses.get(spec.id) else {
+                continue;
+            };
+            if !status.installed {
+                continue;
+            }
+            self.updates.insert(spec.id, UpdateState::Checking);
+            let spec_clone = spec.clone();
+            let local_version = status.version.clone();
+            let tx_clone = tx.clone();
+            count += 1;
+            thread::spawn(move || {
+                let state = check_update(&spec_clone, local_version.as_deref());
+                let _ = tx_clone.send((spec_clone.id, state));
+            });
         }
-        if let Some(rx) = &self.scan_rx {
-            match rx.try_recv() {
-                Ok(results) => {
-                    let installed = results.iter().filter(|s| s.installed).count();
-                    let total = results.len();
-                    self.statuses = results.into_iter().map(|s| (s.id, s)).collect();
-                    self.scanning = false;
-                    self.scan_rx = None;
-                    self.feedback = Some((
-                        format!("{installed} de {total} agentes instalados."),
-                        false,
-                    ));
+
+        if count > 0 {
+            self.update_rx = Some(rx);
+            self.pending_update_checks = count;
+        }
+    }
+
+    fn poll_scan(&mut self, ctx: &egui::Context) {
+        if self.scanning {
+            if let Some(rx) = &self.scan_rx {
+                match rx.try_recv() {
+                    Ok(results) => {
+                        let installed = results.iter().filter(|s| s.installed).count();
+                        let total = results.len();
+                        self.statuses = results.into_iter().map(|s| (s.id, s)).collect();
+                        self.scanning = false;
+                        self.scan_rx = None;
+                        self.feedback = Some((
+                            if installed > 0 {
+                                format!("{installed}/{total} instalados. Comprobando actualizaciones...")
+                            } else {
+                                format!("0/{total} instalados.")
+                            },
+                            false,
+                        ));
+                        self.start_update_checks();
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.scanning = false;
+                        self.scan_rx = None;
+                        self.feedback = Some(("Error al escanear los agentes.".to_string(), true));
+                    }
                 }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+        }
+
+        if self.pending_update_checks > 0 {
+            let mut disconnected = false;
+            if let Some(rx) = &self.update_rx {
+                loop {
+                    match rx.try_recv() {
+                        Ok((id, state)) => {
+                            self.updates.insert(id, state);
+                            self.pending_update_checks =
+                                self.pending_update_checks.saturating_sub(1);
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
+                    }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.scanning = false;
-                    self.scan_rx = None;
-                    self.feedback = Some(("Error al escanear los agentes.".to_string(), true));
-                }
+            }
+
+            if disconnected || self.pending_update_checks == 0 {
+                self.pending_update_checks = 0;
+                self.update_rx = None;
+                let installed = self.statuses.values().filter(|s| s.installed).count();
+                let outdated = self
+                    .updates
+                    .values()
+                    .filter(|u| matches!(u, UpdateState::Outdated { .. }))
+                    .count();
+                let total = self.catalog.len();
+                let msg = if outdated > 0 {
+                    format!(
+                        "{installed}/{total} instalados · {outdated} con actualización disponible."
+                    )
+                } else {
+                    format!("{installed}/{total} instalados · todo actualizado.")
+                };
+                self.feedback = Some((msg, false));
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
             }
         }
     }
@@ -199,7 +284,13 @@ impl AgentHubApp {
 
     fn render_toolbar(&mut self, ui: &mut egui::Ui) {
         let installed_count = self.statuses.values().filter(|s| s.installed).count();
+        let outdated_count = self
+            .updates
+            .values()
+            .filter(|u| matches!(u, UpdateState::Outdated { .. }))
+            .count();
         let total = self.catalog.len();
+        let busy = self.scanning || self.pending_update_checks > 0;
 
         ui.horizontal(|ui| {
             ui.label(
@@ -216,6 +307,23 @@ impl AgentHubApp {
                     .strong()
                     .color(Color32::from_rgb(22, 163, 74)),
             );
+
+            if outdated_count > 0 {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(254, 243, 199))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(251, 191, 36)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(6, 1))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("↑ {outdated_count}"))
+                                .size(10.5)
+                                .monospace()
+                                .strong()
+                                .color(Color32::from_rgb(180, 83, 9)),
+                        );
+                    });
+            }
 
             ui.add_space(6.0);
             ui.separator();
@@ -261,14 +369,11 @@ impl AgentHubApp {
                 });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let btn = if self.scanning { "..." } else { "Redetectar" };
-                if ui
-                    .add_enabled(!self.scanning, egui::Button::new(btn))
-                    .clicked()
-                {
+                let btn = if busy { "..." } else { "Redetectar" };
+                if ui.add_enabled(!busy, egui::Button::new(btn)).clicked() {
                     self.start_scan();
                 }
-                if self.scanning {
+                if busy {
                     ui.add(egui::Spinner::new().size(13.0));
                 }
 
@@ -308,14 +413,20 @@ impl AgentHubApp {
             .as_ref()
             .and_then(|s| s.executable.as_ref())
             .map(|p| p.to_string_lossy().into_owned());
+        let update_state = self.updates.get(spec.id).cloned();
+        let is_outdated = matches!(update_state, Some(UpdateState::Outdated { .. }));
 
-        let border_color = if installed {
+        let border_color = if is_outdated {
+            Color32::from_rgb(245, 158, 11)
+        } else if installed {
             Color32::from_rgb(134, 239, 172)
         } else {
             Color32::from_rgb(213, 220, 230)
         };
 
-        let bg_color = if installed {
+        let bg_color = if is_outdated {
+            Color32::from_rgb(255, 251, 235)
+        } else if installed {
             Color32::from_rgb(240, 253, 244)
         } else {
             Color32::WHITE
@@ -384,7 +495,9 @@ impl AgentHubApp {
 
                                     // Línea 1: estado + nombre + versión/categoría + enlaces
                                     ui.horizontal(|ui| {
-                                        let dot_color = if installed {
+                                        let dot_color = if is_outdated {
+                                            Color32::from_rgb(234, 88, 12)
+                                        } else if installed {
                                             Color32::from_rgb(22, 163, 74)
                                         } else {
                                             Color32::from_rgb(148, 163, 184)
@@ -407,7 +520,7 @@ impl AgentHubApp {
                                         let meta = if installed {
                                             version
                                                 .as_deref()
-                                                .map(|v| v.chars().take(16).collect::<String>())
+                                                .map(|v| v.chars().take(14).collect::<String>())
                                                 .unwrap_or_else(|| "instalado".to_string())
                                         } else {
                                             spec.category.label().to_string()
@@ -420,6 +533,45 @@ impl AgentHubApp {
                                         );
                                         if let Some(ref p) = exe_path {
                                             meta_resp.on_hover_text(p);
+                                        }
+
+                                        if installed {
+                                            match &update_state {
+                                                Some(UpdateState::Outdated { latest }) => {
+                                                    egui::Frame::new()
+                                                        .fill(Color32::from_rgb(254, 243, 199))
+                                                        .stroke(Stroke::new(
+                                                            1.0_f32,
+                                                            Color32::from_rgb(251, 191, 36),
+                                                        ))
+                                                        .corner_radius(CornerRadius::same(8))
+                                                        .inner_margin(Margin::symmetric(5, 0))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                RichText::new(format!("↑ {latest}"))
+                                                                    .size(9.8)
+                                                                    .monospace()
+                                                                    .strong()
+                                                                    .color(Color32::from_rgb(
+                                                                        180, 83, 9,
+                                                                    )),
+                                                            );
+                                                        });
+                                                }
+                                                Some(UpdateState::UpToDate { latest }) => {
+                                                    ui.label(
+                                                        RichText::new("✓")
+                                                            .size(10.5)
+                                                            .strong()
+                                                            .color(Color32::from_rgb(22, 163, 74)),
+                                                    )
+                                                    .on_hover_text(format!("Al día ({latest})"));
+                                                }
+                                                Some(UpdateState::Checking) => {
+                                                    ui.add(egui::Spinner::new().size(10.0));
+                                                }
+                                                _ => {}
+                                            }
                                         }
 
                                         ui.with_layout(
@@ -580,32 +732,60 @@ impl AgentHubApp {
                                                     self.trigger_action(spec, AgentAction::Launch);
                                                 }
 
-                                                let update_btn = egui::Button::new(
+                                                let (update_fill, update_fg, update_stroke, update_tip) =
+                                                    if !installed {
+                                                        (
+                                                            Color32::from_rgb(241, 245, 249),
+                                                            Color32::from_rgb(148, 163, 184),
+                                                            Stroke::new(
+                                                                1.0_f32,
+                                                                Color32::from_rgb(226, 232, 240),
+                                                            ),
+                                                            spec.update_cmd().to_string(),
+                                                        )
+                                                    } else if let Some(UpdateState::Outdated {
+                                                        latest,
+                                                    }) = &update_state
+                                                    {
+                                                        (
+                                                            Color32::from_rgb(234, 88, 12),
+                                                            Color32::WHITE,
+                                                            Stroke::NONE,
+                                                            format!(
+                                                                "Actualización disponible: {latest}\n{}",
+                                                                spec.update_cmd()
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        (
+                                                            Color32::from_rgb(226, 232, 240),
+                                                            Color32::from_rgb(71, 85, 105),
+                                                            Stroke::new(
+                                                                1.0_f32,
+                                                                Color32::from_rgb(203, 213, 225),
+                                                            ),
+                                                            spec.update_cmd().to_string(),
+                                                        )
+                                                    };
+
+                                                let update_text = if is_outdated {
                                                     RichText::new("Actualizar")
                                                         .size(11.0)
-                                                        .color(if installed {
-                                                            Color32::WHITE
-                                                        } else {
-                                                            Color32::from_rgb(148, 163, 184)
-                                                        }),
-                                                )
-                                                .fill(if installed {
-                                                    Color32::from_rgb(13, 148, 136)
+                                                        .strong()
+                                                        .color(update_fg)
                                                 } else {
-                                                    Color32::from_rgb(241, 245, 249)
-                                                })
-                                                .stroke(if installed {
-                                                    Stroke::NONE
-                                                } else {
-                                                    Stroke::new(
-                                                        1.0_f32,
-                                                        Color32::from_rgb(226, 232, 240),
-                                                    )
-                                                })
-                                                .min_size(Vec2::new(btn_update_w, 22.0));
+                                                    RichText::new("Actualizar")
+                                                        .size(11.0)
+                                                        .color(update_fg)
+                                                };
+
+                                                let update_btn = egui::Button::new(update_text)
+                                                    .fill(update_fill)
+                                                    .stroke(update_stroke)
+                                                    .min_size(Vec2::new(btn_update_w, 22.0));
                                                 if ui
                                                     .add_enabled(installed, update_btn)
-                                                    .on_hover_text(spec.update_cmd())
+                                                    .on_hover_text(update_tip)
                                                     .on_disabled_hover_text("Instala primero")
                                                     .clicked()
                                                 {
@@ -615,14 +795,30 @@ impl AgentHubApp {
                                                 let install_btn = egui::Button::new(
                                                     RichText::new("Instalar")
                                                         .size(11.0)
-                                                        .color(Color32::WHITE),
+                                                        .color(if !installed {
+                                                            Color32::WHITE
+                                                        } else {
+                                                            Color32::from_rgb(148, 163, 184)
+                                                        }),
                                                 )
-                                                .fill(Color32::from_rgb(37, 99, 235))
-                                                .stroke(Stroke::NONE)
+                                                .fill(if !installed {
+                                                    Color32::from_rgb(37, 99, 235)
+                                                } else {
+                                                    Color32::from_rgb(241, 245, 249)
+                                                })
+                                                .stroke(if !installed {
+                                                    Stroke::NONE
+                                                } else {
+                                                    Stroke::new(
+                                                        1.0_f32,
+                                                        Color32::from_rgb(226, 232, 240),
+                                                    )
+                                                })
                                                 .min_size(Vec2::new(btn_install_w, 22.0));
                                                 if ui
-                                                    .add(install_btn)
+                                                    .add_enabled(!installed, install_btn)
                                                     .on_hover_text(spec.install_cmd())
+                                                    .on_disabled_hover_text("Ya instalado")
                                                     .clicked()
                                                 {
                                                     self.trigger_action(spec, AgentAction::Install);

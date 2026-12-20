@@ -6,6 +6,7 @@ mod config;
 mod detector;
 mod icons;
 mod runner;
+mod updater;
 
 use app::AgentHubApp;
 use eframe::egui;
