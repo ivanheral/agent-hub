@@ -24,6 +24,7 @@ fn extra_search_dirs() -> Vec<PathBuf> {
     if let Some(home) = dirs::home_dir() {
         dirs_list.push(home.join(".local").join("bin"));
         dirs_list.push(home.join(".hermes").join("bin"));
+        dirs_list.push(home.join(".pi").join("agent").join("bin"));
         dirs_list.push(home.join(".cargo").join("bin"));
         dirs_list.push(home.join(".opencode").join("bin"));
         dirs_list.push(home.join(".bun").join("bin"));

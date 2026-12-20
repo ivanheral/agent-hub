@@ -59,8 +59,8 @@ pub fn run_action(
     let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
     let command_line = match action {
         AgentAction::Install => spec.install_cmd().to_string(),
-        AgentAction::Update => spec.update_cmd().to_string(),
-        AgentAction::Uninstall => spec.uninstall_cmd().to_string(),
+        AgentAction::Update => resolve_update_command(spec, detected_exe),
+        AgentAction::Uninstall => resolve_uninstall_command(spec, detected_exe),
         AgentAction::Launch => {
             build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
         }
@@ -92,6 +92,62 @@ pub fn run_action(
         message: format!("{}: {}", action.label(), command_line),
         done_marker,
     })
+}
+
+fn is_npm_global_path(path: &Path) -> bool {
+    let lower = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    lower.contains("/appdata/roaming/npm/")
+        || lower.contains("/node_modules/")
+        || lower.contains("/.nvm/")
+        || lower.contains("/pnpm/")
+        || lower.contains("/npm-global/")
+}
+
+/// Elige el comando de actualización adecuado según cómo esté instalado el binario detectado.
+/// Evita instalar duplicados en npm cuando Claude Code o Pi usan su instalador nativo.
+fn resolve_update_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> String {
+    if let Some(exe) = detected_exe {
+        if !is_npm_global_path(exe) {
+            let quoted = quote_for_shell(&exe.to_string_lossy());
+            match spec.id.as_str() {
+                "claude" => {
+                    return if cfg!(windows) {
+                        format!(
+                            "Remove-Item Env:DISABLE_AUTOUPDATER -ErrorAction SilentlyContinue; & {quoted} update"
+                        )
+                    } else {
+                        format!("env -u DISABLE_AUTOUPDATER {quoted} update")
+                    };
+                }
+                "pi" => {
+                    return if cfg!(windows) {
+                        format!("& {quoted} update self")
+                    } else {
+                        format!("{quoted} update self")
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+    spec.update_cmd().to_string()
+}
+
+/// Evita ejecutar `npm uninstall` cuando el binario detectado de Claude Code es nativo.
+fn resolve_uninstall_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> String {
+    if let Some(exe) = detected_exe {
+        if spec.id == "claude" && !is_npm_global_path(exe) {
+            let quoted = quote_for_shell(&exe.to_string_lossy());
+            return if cfg!(windows) {
+                format!(
+                    "Remove-Item -Force -ErrorAction SilentlyContinue {quoted}; if (Test-Path \"$env:USERPROFILE\\.local\\share\\claude\") {{ Remove-Item -Recurse -Force \"$env:USERPROFILE\\.local\\share\\claude\" }}"
+                )
+            } else {
+                format!("rm -f {quoted} && rm -rf \"$HOME/.local/share/claude\"")
+            };
+        }
+    }
+    spec.uninstall_cmd().to_string()
 }
 
 fn build_launch_command(
@@ -397,5 +453,33 @@ mod tests {
         assert!(!encoded.contains('"'));
         // UTF-16LE base64 de "A" ([0x41, 0x00]) es "QQA="
         assert_eq!(encode_powershell_command("A"), "QQA=");
+    }
+
+    #[test]
+    fn prefers_native_self_update_for_standalone_claude_and_pi() {
+        let catalog = crate::catalog::builtin_catalog();
+        let claude = catalog.iter().find(|a| a.id == "claude").unwrap();
+        let pi = catalog.iter().find(|a| a.id == "pi").unwrap();
+
+        let native_claude = Path::new(r"C:\Users\demo\.local\bin\claude.exe");
+        let npm_claude = Path::new(r"C:\Users\demo\AppData\Roaming\npm\claude.cmd");
+        assert!(resolve_update_command(claude, Some(native_claude)).contains(" update"));
+        assert!(resolve_update_command(claude, Some(native_claude)).contains("DISABLE_AUTOUPDATER"));
+        assert!(resolve_update_command(claude, Some(npm_claude)).contains("npm install"));
+
+        let native_pi = Path::new(r"C:\Users\demo\.pi\agent\bin\pi.cmd");
+        let npm_pi = Path::new(r"C:\Users\demo\AppData\Roaming\npm\pi.cmd");
+        assert!(resolve_update_command(pi, Some(native_pi)).contains("update self"));
+        assert!(resolve_update_command(pi, Some(npm_pi)).contains("npm install"));
+    }
+
+    #[test]
+    fn uninstalls_native_claude_without_npm() {
+        let catalog = crate::catalog::builtin_catalog();
+        let claude = catalog.iter().find(|a| a.id == "claude").unwrap();
+        let native_claude = Path::new(r"C:\Users\demo\.local\bin\claude.exe");
+        let cmd = resolve_uninstall_command(claude, Some(native_claude));
+        assert!(!cmd.contains("npm uninstall"));
+        assert!(cmd.contains("claude"));
     }
 }
