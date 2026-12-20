@@ -103,17 +103,18 @@ fn fetch_github_latest(slug: &str) -> Option<String> {
 
 /// Consulta la última versión publicada del agente, con fallback a GitHub Releases.
 pub fn fetch_latest_version(spec: &AgentSpec) -> Option<String> {
-    let primary = match spec.version_source {
-        VersionSource::Npm(pkg) => fetch_npm_latest(pkg),
-        VersionSource::PyPi(pkg) => fetch_pypi_latest(pkg),
-        VersionSource::GitHub(slug) => fetch_github_latest(slug),
+    let primary = match &spec.version_source {
+        Some(VersionSource::Npm(pkg)) => fetch_npm_latest(pkg),
+        Some(VersionSource::PyPi(pkg)) => fetch_pypi_latest(pkg),
+        Some(VersionSource::GitHub(slug)) => fetch_github_latest(slug),
+        None => None,
     };
 
     if primary.is_some() {
         return primary;
     }
 
-    if !matches!(spec.version_source, VersionSource::GitHub(_)) {
+    if !matches!(spec.version_source, Some(VersionSource::GitHub(_))) {
         if let Some(slug) = spec.github_slug() {
             return fetch_github_latest(slug);
         }

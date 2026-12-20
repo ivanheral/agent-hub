@@ -1,7 +1,7 @@
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::HashMap;
 
-/// Devuelve los bytes PNG embebidos para cada agente del catálogo.
+/// Devuelve los bytes PNG embebidos para cada agente del catálogo integrado.
 fn logo_bytes(id: &str) -> Option<&'static [u8]> {
     match id {
         "pi" => Some(include_bytes!("../assets/logos/pi.png")),
@@ -28,11 +28,11 @@ fn logo_bytes(id: &str) -> Option<&'static [u8]> {
 /// Caché de texturas de logotipos cargadas en GPU.
 #[derive(Default)]
 pub struct LogoCache {
-    textures: HashMap<&'static str, TextureHandle>,
+    textures: HashMap<String, TextureHandle>,
 }
 
 impl LogoCache {
-    pub fn get(&mut self, ctx: &egui::Context, id: &'static str) -> Option<&TextureHandle> {
+    pub fn get(&mut self, ctx: &egui::Context, id: &str) -> Option<&TextureHandle> {
         if !self.textures.contains_key(id) {
             let bytes = logo_bytes(id)?;
             let image = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -43,7 +43,7 @@ impl LogoCache {
                 color_image,
                 TextureOptions::LINEAR,
             );
-            self.textures.insert(id, texture);
+            self.textures.insert(id.to_string(), texture);
         }
         self.textures.get(id)
     }

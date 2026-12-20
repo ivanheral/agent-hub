@@ -1,7 +1,7 @@
 use crate::catalog::{
-    AgentCategory, AgentSpec, CONTEXT_PRESETS, builtin_catalog, format_tokens, nearest_preset_index,
+    AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
-use crate::config::AppConfig;
+use crate::config::{AppConfig, LaunchShell};
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::icons::LogoCache;
 use crate::runner::{AgentAction, run_action};
@@ -11,7 +11,8 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Vec2,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -51,19 +52,26 @@ impl CategoryFilter {
     }
 }
 
+struct PendingAction {
+    agent_name: String,
+    action: AgentAction,
+    marker: PathBuf,
+}
+
 pub struct AgentHubApp {
     catalog: Vec<AgentSpec>,
-    statuses: HashMap<&'static str, AgentStatus>,
-    updates: HashMap<&'static str, UpdateState>,
+    statuses: HashMap<String, AgentStatus>,
+    updates: HashMap<String, UpdateState>,
     logos: LogoCache,
     config: AppConfig,
     search: String,
     status_filter: StatusFilter,
     category_filter: CategoryFilter,
     show_cwd_editor: bool,
-    expanded_advanced: HashSet<&'static str>,
+    expanded_advanced: HashSet<String>,
+    pending_actions: Vec<PendingAction>,
     scan_rx: Option<Receiver<Vec<AgentStatus>>>,
-    update_rx: Option<Receiver<(&'static str, UpdateState)>>,
+    update_rx: Option<Receiver<(String, UpdateState)>>,
     pending_update_checks: usize,
     scanning: bool,
     config_dirty: bool,
@@ -73,8 +81,13 @@ pub struct AgentHubApp {
 
 impl AgentHubApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let catalog = builtin_catalog();
+        let (catalog, catalog_warn) = load_catalog();
         let config = AppConfig::load();
+        let initial_feedback = if let Some(warn) = catalog_warn {
+            Some((warn, true))
+        } else {
+            Some(("Escaneando agentes instalados...".to_string(), false))
+        };
         let mut app = Self {
             catalog,
             statuses: HashMap::new(),
@@ -86,12 +99,13 @@ impl AgentHubApp {
             category_filter: CategoryFilter::All,
             show_cwd_editor: false,
             expanded_advanced: HashSet::new(),
+            pending_actions: Vec::new(),
             scan_rx: None,
             update_rx: None,
             pending_update_checks: 0,
             scanning: false,
             config_dirty: false,
-            feedback: Some(("Escaneando agentes instalados...".to_string(), false)),
+            feedback: initial_feedback,
             styled: false,
         };
         app.start_scan();
@@ -135,6 +149,15 @@ impl AgentHubApp {
         ctx.set_style(style);
     }
 
+    fn reload_and_scan(&mut self) {
+        let (catalog, warn) = load_catalog();
+        self.catalog = catalog;
+        if let Some(w) = warn {
+            self.feedback = Some((w, true));
+        }
+        self.start_scan();
+    }
+
     fn start_scan(&mut self) {
         if self.scanning {
             return;
@@ -158,13 +181,13 @@ impl AgentHubApp {
         let mut count = 0;
 
         for spec in &self.catalog {
-            let Some(status) = self.statuses.get(spec.id) else {
+            let Some(status) = self.statuses.get(&spec.id) else {
                 continue;
             };
             if !status.installed {
                 continue;
             }
-            self.updates.insert(spec.id, UpdateState::Checking);
+            self.updates.insert(spec.id.clone(), UpdateState::Checking);
             let spec_clone = spec.clone();
             let local_version = status.version.clone();
             let tx_clone = tx.clone();
@@ -181,6 +204,32 @@ impl AgentHubApp {
         }
     }
 
+    fn poll_pending_actions(&mut self, ctx: &egui::Context) {
+        if self.pending_actions.is_empty() {
+            return;
+        }
+        let mut finished_msg: Option<String> = None;
+        self.pending_actions.retain(|pending| {
+            if pending.marker.exists() {
+                let _ = fs::remove_file(&pending.marker);
+                finished_msg = Some(format!(
+                    "{} de {} completado · redetectando...",
+                    pending.action.label(),
+                    pending.agent_name
+                ));
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(msg) = finished_msg {
+            self.feedback = Some((msg, false));
+            self.start_scan();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(450));
+        }
+    }
+
     fn poll_scan(&mut self, ctx: &egui::Context) {
         if self.scanning {
             if let Some(rx) = &self.scan_rx {
@@ -188,7 +237,7 @@ impl AgentHubApp {
                     Ok(results) => {
                         let installed = results.iter().filter(|s| s.installed).count();
                         let total = results.len();
-                        self.statuses = results.into_iter().map(|s| (s.id, s)).collect();
+                        self.statuses = results.into_iter().map(|s| (s.id.clone(), s)).collect();
                         self.scanning = false;
                         self.scan_rx = None;
                         self.feedback = Some((
@@ -268,12 +317,49 @@ impl AgentHubApp {
         }
     }
 
+    fn pick_working_dir(&mut self) {
+        let mut dialog = rfd::FileDialog::new();
+        let current = Path::new(&self.config.working_dir);
+        if current.is_dir() {
+            dialog = dialog.set_directory(current);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            self.config.working_dir = folder.to_string_lossy().into_owned();
+            self.config_dirty = true;
+            self.feedback = Some((
+                format!("Carpeta de trabajo: {}", self.config.working_dir),
+                false,
+            ));
+        }
+    }
+
+    fn open_custom_agents_file(&mut self) {
+        let Some(path) = AppConfig::custom_agents_path() else {
+            return;
+        };
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let template = "[\n  {\n    \"id\": \"ejemplo-agente\",\n    \"name\": \"Ejemplo\",\n    \"description\": \"Agente personalizado\",\n    \"category\": \"CodingCli\",\n    \"binaries\": [\"ejemplo\"],\n    \"repo_url\": \"https://github.com/usuario/repo\",\n    \"install_win\": \"npm install -g ejemplo\",\n    \"update_win\": \"npm install -g ejemplo@latest\",\n    \"install_unix\": \"npm install -g ejemplo\",\n    \"update_unix\": \"npm install -g ejemplo@latest\",\n    \"launch_cmd\": \"ejemplo\"\n  }\n]\n";
+            if let Err(err) = fs::write(&path, template) {
+                self.feedback = Some((format!("No se pudo crear {}: {err}", path.display()), true));
+                return;
+            }
+        }
+        let _ = open::that(&path);
+        self.feedback = Some((
+            format!("Editando {} (pulsa Redetectar al guardar).", path.display()),
+            false,
+        ));
+    }
+
     fn trigger_action(&mut self, spec: &AgentSpec, action: AgentAction) {
-        let context_tokens = self.config.context_for(spec.id, spec.default_context);
-        let extra_args = self.config.extra_args_for(spec.id).to_string();
+        let context_tokens = self.config.context_for(&spec.id, spec.default_context);
+        let extra_args = self.config.extra_args_for(&spec.id).to_string();
         let detected_exe = self
             .statuses
-            .get(spec.id)
+            .get(&spec.id)
             .and_then(|s| s.executable.as_deref());
 
         match run_action(
@@ -283,8 +369,18 @@ impl AgentHubApp {
             &extra_args,
             &self.config.working_dir,
             detected_exe,
+            self.config.launch_shell,
         ) {
-            Ok(msg) => self.feedback = Some((msg, false)),
+            Ok(outcome) => {
+                if let Some(marker) = outcome.done_marker {
+                    self.pending_actions.push(PendingAction {
+                        agent_name: spec.name.clone(),
+                        action,
+                        marker,
+                    });
+                }
+                self.feedback = Some((outcome.message, false));
+            }
             Err(err) => self.feedback = Some((err, true)),
         }
     }
@@ -303,7 +399,6 @@ impl AgentHubApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            // Marca minimalista con icono geométrico
             ui_icons::inline_icon(
                 ui,
                 Icon::Hub,
@@ -320,7 +415,6 @@ impl AgentHubApp {
 
             ui.add_space(4.0);
 
-            // Píldoras de filtro con contadores integrados
             if filter_pill(
                 ui,
                 &format!("Todos {total}"),
@@ -369,7 +463,6 @@ impl AgentHubApp {
                 self.status_filter = StatusFilter::Missing;
             }
 
-            // Bloque derecho compacto: búsqueda + categoría + carpeta + redetectar
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
 
@@ -384,17 +477,17 @@ impl AgentHubApp {
                     None,
                     true,
                 )
-                .on_hover_text("Redetectar y comprobar actualizaciones")
+                .on_hover_text("Recargar agents.json, redetectar y comprobar actualizaciones")
                 .clicked()
                 {
-                    self.start_scan();
+                    self.reload_and_scan();
                 }
 
-                // Carpeta de trabajo como botón de icono desplegable
+                // Selector de ajustes (carpeta + shell + agents.json)
                 let folder_active = self
                     .show_cwd_editor
                     .then_some(Color32::from_rgb(219, 234, 254));
-                let folder_tip = format!("Carpeta de trabajo: {}", self.config.working_dir);
+                let folder_tip = format!("Opciones y carpeta de trabajo: {}", self.config.working_dir);
                 if ui_icons::icon_button(
                     ui,
                     Icon::Folder,
@@ -413,7 +506,6 @@ impl AgentHubApp {
                     self.show_cwd_editor = !self.show_cwd_editor;
                 }
 
-                // Selector compacto de categoría
                 egui::ComboBox::from_id_salt("category_combo")
                     .selected_text(
                         RichText::new(self.category_filter.label())
@@ -444,7 +536,6 @@ impl AgentHubApp {
                         );
                     });
 
-                // Buscador compacto con icono de lupa integrado
                 egui::Frame::new()
                     .fill(Color32::from_rgb(241, 245, 249))
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235)))
@@ -471,10 +562,11 @@ impl AgentHubApp {
             });
         });
 
-        // Línea desplegable minimalista para editar la carpeta de trabajo solo si se solicita
+        // Barra desplegable de opciones: selector nativo cwd, shell para Lanzar y agents.json
         if self.show_cwd_editor {
-            ui.add_space(5.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 ui_icons::inline_icon(
                     ui,
                     Icon::Folder,
@@ -482,14 +574,70 @@ impl AgentHubApp {
                     Color32::from_rgb(100, 116, 139),
                     1.4,
                 );
+
+                let reserved = if cfg!(windows) { 290.0 } else { 180.0 };
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.config.working_dir)
-                        .desired_width(ui.available_width() - 8.0)
+                        .desired_width((ui.available_width() - reserved).max(160.0))
                         .hint_text("Carpeta donde se abrirá la terminal al lanzar"),
                 );
                 if resp.changed() {
                     self.config_dirty = true;
                 }
+
+                if ui
+                    .small_button("Examinar...")
+                    .on_hover_text("Abrir selector nativo de carpetas")
+                    .clicked()
+                {
+                    self.pick_working_dir();
+                }
+
+                #[cfg(windows)]
+                {
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Lanzar en:")
+                            .size(10.5)
+                            .color(Color32::from_rgb(100, 116, 139)),
+                    );
+                    if filter_pill(
+                        ui,
+                        LaunchShell::PowerShell.label(),
+                        self.config.launch_shell == LaunchShell::PowerShell,
+                        Color32::from_rgb(37, 99, 235),
+                        Color32::WHITE,
+                    )
+                    .on_hover_text("Usar PowerShell (pwsh / powershell) para lanzar agentes")
+                    .clicked()
+                    {
+                        self.config.launch_shell = LaunchShell::PowerShell;
+                        self.config_dirty = true;
+                    }
+                    if filter_pill(
+                        ui,
+                        LaunchShell::Cmd.label(),
+                        self.config.launch_shell == LaunchShell::Cmd,
+                        Color32::from_rgb(37, 99, 235),
+                        Color32::WHITE,
+                    )
+                    .on_hover_text("Usar cmd.exe para lanzar agentes (Instalar/Actualizar usan PowerShell)")
+                    .clicked()
+                    {
+                        self.config.launch_shell = LaunchShell::Cmd;
+                        self.config_dirty = true;
+                    }
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("agents.json")
+                        .on_hover_text("Abrir o crear catálogo externo de agentes personalizados")
+                        .clicked()
+                    {
+                        self.open_custom_agents_file();
+                    }
+                });
             });
         }
     }
@@ -501,14 +649,14 @@ impl AgentHubApp {
         spec: &AgentSpec,
         card_w: f32,
     ) {
-        let status = self.statuses.get(spec.id).cloned();
+        let status = self.statuses.get(&spec.id).cloned();
         let installed = status.as_ref().is_some_and(|s| s.installed);
         let version = status.as_ref().and_then(|s| s.version.clone());
         let exe_path = status
             .as_ref()
             .and_then(|s| s.executable.as_ref())
             .map(|p| p.to_string_lossy().into_owned());
-        let update_state = self.updates.get(spec.id).cloned();
+        let update_state = self.updates.get(&spec.id).cloned();
         let is_outdated = matches!(update_state, Some(UpdateState::Outdated { .. }));
 
         let border_color = if is_outdated {
@@ -551,8 +699,7 @@ impl AgentHubApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = col_gap;
 
-                            // Logotipo del agente
-                            let texture_id = self.logos.get(ctx, spec.id).map(|t| t.id());
+                            let texture_id = self.logos.get(ctx, &spec.id).map(|t| t.id());
                             egui::Frame::new()
                                 .fill(Color32::from_rgb(248, 250, 252))
                                 .stroke(Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
@@ -572,14 +719,17 @@ impl AgentHubApp {
                                         ui.painter().text(
                                             rect.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            spec.name.chars().next().unwrap_or('?'),
+                                            spec.name
+                                                .chars()
+                                                .next()
+                                                .unwrap_or('?')
+                                                .to_ascii_uppercase(),
                                             FontId::proportional(16.0),
-                                            Color32::from_rgb(30, 41, 59),
+                                            Color32::from_rgb(51, 65, 85),
                                         );
                                     }
                                 });
 
-                            // Columna derecha alineada al píxel
                             ui.allocate_ui_with_layout(
                                 Vec2::new(right_w, 0.0),
                                 Layout::top_down(Align::Min),
@@ -615,7 +765,7 @@ impl AgentHubApp {
                                         dot_resp.on_hover_text(dot_tip);
 
                                         ui.label(
-                                            RichText::new(spec.name)
+                                            RichText::new(&spec.name)
                                                 .size(13.5)
                                                 .strong()
                                                 .color(Color32::from_rgb(15, 23, 42)),
@@ -690,14 +840,13 @@ impl AgentHubApp {
                                             }
                                         }
 
-                                        // Iconos de acciones secundarias a la derecha
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 2.0;
 
                                                 let is_expanded =
-                                                    self.expanded_advanced.contains(spec.id);
+                                                    self.expanded_advanced.contains(&spec.id);
                                                 let args_bg = is_expanded
                                                     .then_some(Color32::from_rgb(219, 234, 254));
                                                 if ui_icons::icon_button(
@@ -716,9 +865,10 @@ impl AgentHubApp {
                                                 .clicked()
                                                 {
                                                     if is_expanded {
-                                                        self.expanded_advanced.remove(spec.id);
+                                                        self.expanded_advanced.remove(&spec.id);
                                                     } else {
-                                                        self.expanded_advanced.insert(spec.id);
+                                                        self.expanded_advanced
+                                                            .insert(spec.id.clone());
                                                     }
                                                 }
 
@@ -733,10 +883,10 @@ impl AgentHubApp {
                                                 .on_hover_text(format!("GitHub · {}", spec.repo_url))
                                                 .clicked()
                                                 {
-                                                    let _ = open::that(spec.repo_url);
+                                                    let _ = open::that(&spec.repo_url);
                                                 }
 
-                                                if let Some(web) = spec.website_url {
+                                                if let Some(ref web) = spec.website_url {
                                                     if ui_icons::icon_button(
                                                         ui,
                                                         Icon::Globe,
@@ -757,7 +907,7 @@ impl AgentHubApp {
 
                                     // Fila 2: slider de contexto + 3 botones con icono
                                     let current_tokens =
-                                        self.config.context_for(spec.id, spec.default_context);
+                                        self.config.context_for(&spec.id, spec.default_context);
                                     let mut preset_idx = nearest_preset_index(current_tokens);
 
                                     ui.horizontal(|ui| {
@@ -791,7 +941,7 @@ impl AgentHubApp {
                                             .changed()
                                         {
                                             let selected = CONTEXT_PRESETS[preset_idx];
-                                            self.config.set_context(spec.id, selected);
+                                            self.config.set_context(&spec.id, selected);
                                             self.config_dirty = true;
                                         }
 
@@ -813,7 +963,6 @@ impl AgentHubApp {
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                                                // Lanzar
                                                 let launch_resp = ui_icons::action_button(
                                                     ui,
                                                     Icon::Play,
@@ -851,7 +1000,6 @@ impl AgentHubApp {
                                                     self.trigger_action(spec, AgentAction::Launch);
                                                 }
 
-                                                // Actualizar
                                                 let (update_fill, update_fg, update_stroke, update_tip) =
                                                     if !installed {
                                                         (
@@ -902,7 +1050,6 @@ impl AgentHubApp {
                                                     self.trigger_action(spec, AgentAction::Update);
                                                 }
 
-                                                // Instalar
                                                 let install_resp = ui_icons::action_button(
                                                     ui,
                                                     Icon::Download,
@@ -940,10 +1087,9 @@ impl AgentHubApp {
                                         );
                                     });
 
-                                    // Args extra desplegable
-                                    if self.expanded_advanced.contains(spec.id) {
+                                    if self.expanded_advanced.contains(&spec.id) {
                                         let mut extra =
-                                            self.config.extra_args_for(spec.id).to_string();
+                                            self.config.extra_args_for(&spec.id).to_string();
                                         if ui
                                             .add(
                                                 egui::TextEdit::singleline(&mut extra)
@@ -955,7 +1101,7 @@ impl AgentHubApp {
                                             .changed()
                                         {
                                             self.config.set_extra_args(
-                                                spec.id,
+                                                &spec.id,
                                                 spec.default_context,
                                                 extra,
                                             );
@@ -974,6 +1120,7 @@ impl AgentHubApp {
 impl eframe::App for AgentHubApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_theme(ctx);
+        self.poll_pending_actions(ctx);
         self.poll_scan(ctx);
 
         egui::TopBottomPanel::top("top_panel")
@@ -1048,10 +1195,10 @@ impl eframe::App for AgentHubApp {
                         }
                         let installed = self
                             .statuses
-                            .get(spec.id)
+                            .get(&spec.id)
                             .is_some_and(|s| s.installed);
                         let outdated = matches!(
-                            self.updates.get(spec.id),
+                            self.updates.get(&spec.id),
                             Some(UpdateState::Outdated { .. })
                         );
                         match self.status_filter {

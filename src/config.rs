@@ -3,6 +3,24 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+/// Shell preferido para **Lanzar** agentes en Windows.
+/// (Instalar/Actualizar siempre usan PowerShell porque los instaladores oficiales son `.ps1`.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LaunchShell {
+    #[default]
+    PowerShell,
+    Cmd,
+}
+
+impl LaunchShell {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PowerShell => "pwsh",
+            Self::Cmd => "cmd",
+        }
+    }
+}
+
 /// Preferencias guardadas por cada agente.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSettings {
@@ -15,12 +33,22 @@ pub struct AgentSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     pub working_dir: String,
+    #[serde(default)]
+    pub launch_shell: LaunchShell,
     pub agents: HashMap<String, AgentSettings>,
 }
 
 impl AppConfig {
+    pub fn config_dir() -> Option<PathBuf> {
+        dirs::config_dir().map(|dir| dir.join("agent-hub"))
+    }
+
     pub fn config_path() -> Option<PathBuf> {
-        dirs::config_dir().map(|dir| dir.join("agent-hub").join("settings.json"))
+        Self::config_dir().map(|dir| dir.join("settings.json"))
+    }
+
+    pub fn custom_agents_path() -> Option<PathBuf> {
+        Self::config_dir().map(|dir| dir.join("agents.json"))
     }
 
     pub fn load() -> Self {
@@ -88,6 +116,7 @@ impl AppConfig {
     fn with_default_dir() -> Self {
         Self {
             working_dir: default_working_dir(),
+            launch_shell: LaunchShell::PowerShell,
             agents: HashMap::new(),
         }
     }

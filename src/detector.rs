@@ -11,7 +11,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct AgentStatus {
-    pub id: &'static str,
+    pub id: String,
     pub installed: bool,
     pub executable: Option<PathBuf>,
     pub version: Option<String>,
@@ -87,7 +87,7 @@ fn find_executable(bin: &str) -> Option<PathBuf> {
     None
 }
 
-fn probe_version(exe: &Path, args: &[&str]) -> Option<String> {
+fn probe_version(exe: &Path, args: &[String]) -> Option<String> {
     let mut cmd = if cfg!(windows)
         && matches!(
             exe.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()),
@@ -172,9 +172,9 @@ pub fn scan_catalog(catalog: &[AgentSpec]) -> Vec<AgentStatus> {
             let installed = executable.is_some();
             let version = executable
                 .as_ref()
-                .and_then(|exe| probe_version(exe, spec.version_args));
+                .and_then(|exe| probe_version(exe, &spec.version_args));
             AgentStatus {
-                id: spec.id,
+                id: spec.id.clone(),
                 installed,
                 executable,
                 version,

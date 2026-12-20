@@ -1,6 +1,8 @@
 use crate::catalog::AgentSpec;
-use std::path::Path;
+use crate::config::LaunchShell;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -9,7 +11,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// Acción solicitada por el usuario sobre un agente.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentAction {
     Install,
     Update,
@@ -26,6 +28,21 @@ impl AgentAction {
     }
 }
 
+/// Resultado de lanzar una acción en una terminal externa.
+pub struct RunOutcome {
+    pub message: String,
+    /// Archivo testigo que se crea al terminar Instalar/Actualizar para redetectar automáticamente.
+    pub done_marker: Option<PathBuf>,
+}
+
+fn new_done_marker(agent_id: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("agent-hub-done-{agent_id}-{nanos}.flag"))
+}
+
 /// Ejecuta la acción indicada abriendo una terminal visible del sistema operativo.
 pub fn run_action(
     spec: &AgentSpec,
@@ -34,12 +51,16 @@ pub fn run_action(
     extra_args: &str,
     working_dir: &str,
     detected_exe: Option<&Path>,
-) -> Result<String, String> {
+    launch_shell: LaunchShell,
+) -> Result<RunOutcome, String> {
     let dir = resolve_working_dir(working_dir);
+    let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
     let command_line = match action {
         AgentAction::Install => spec.install_cmd().to_string(),
         AgentAction::Update => spec.update_cmd().to_string(),
-        AgentAction::Launch => build_launch_command(spec, context_tokens, extra_args, detected_exe),
+        AgentAction::Launch => {
+            build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
+        }
     };
 
     let banner = format!(
@@ -49,8 +70,22 @@ pub fn run_action(
         context_tokens
     );
 
-    spawn_in_terminal(&banner, &command_line, &dir, context_tokens)?;
-    Ok(format!("{}: {}", action.label(), command_line))
+    let done_marker = matches!(action, AgentAction::Install | AgentAction::Update)
+        .then(|| new_done_marker(&spec.id));
+
+    spawn_in_terminal(
+        &banner,
+        &command_line,
+        &dir,
+        context_tokens,
+        use_cmd,
+        done_marker.as_deref(),
+    )?;
+
+    Ok(RunOutcome {
+        message: format!("{}: {}", action.label(), command_line),
+        done_marker,
+    })
 }
 
 fn build_launch_command(
@@ -58,26 +93,37 @@ fn build_launch_command(
     context_tokens: u64,
     extra_args: &str,
     detected_exe: Option<&Path>,
+    use_cmd: bool,
 ) -> String {
     let base = if let Some(exe) = detected_exe {
         // Conserva posibles subcomandos (p. ej. "goose session").
         let mut parts = spec.launch_cmd.split_whitespace();
         let _first = parts.next();
         let rest: Vec<&str> = parts.collect();
-        let quoted_exe = quote_for_shell(&exe.to_string_lossy());
-        if cfg!(windows) {
+        let exe_str = exe.to_string_lossy();
+        if cfg!(windows) && use_cmd {
+            let quoted = format!("\"{}\"", exe_str.replace('"', "\"\""));
             if rest.is_empty() {
-                format!("& {quoted_exe}")
+                quoted
             } else {
-                format!("& {quoted_exe} {}", rest.join(" "))
+                format!("{quoted} {}", rest.join(" "))
             }
-        } else if rest.is_empty() {
-            quoted_exe
         } else {
-            format!("{quoted_exe} {}", rest.join(" "))
+            let quoted_exe = quote_for_shell(&exe_str);
+            if cfg!(windows) {
+                if rest.is_empty() {
+                    format!("& {quoted_exe}")
+                } else {
+                    format!("& {quoted_exe} {}", rest.join(" "))
+                }
+            } else if rest.is_empty() {
+                quoted_exe
+            } else {
+                format!("{quoted_exe} {}", rest.join(" "))
+            }
         }
     } else {
-        spec.launch_cmd.to_string()
+        spec.launch_cmd.clone()
     };
 
     let trimmed_extra = extra_args.trim();
@@ -157,14 +203,54 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
+    use_cmd: bool,
+    done_marker: Option<&Path>,
 ) -> Result<(), String> {
+    if use_cmd {
+        let cmd_script = format!(
+            "set AGENT_HUB_CONTEXT_TOKENS={context_tokens} & \
+             set OLLAMA_CONTEXT_LENGTH={context_tokens} & \
+             set NUM_CTX={context_tokens} & \
+             cd /d \"{}\" & \
+             echo {banner} & \
+             echo. & \
+             {command_line}",
+            working_dir.replace('"', "")
+        );
+
+        if which::which("wt").is_ok() {
+            Command::new("wt")
+                .args(["-d", working_dir, "cmd.exe", "/K", &cmd_script])
+                .spawn()
+                .map_err(|err| format!("No se pudo abrir Windows Terminal (cmd): {err}"))?;
+            return Ok(());
+        }
+
+        Command::new("cmd.exe")
+            .args(["/K", &cmd_script])
+            .current_dir(working_dir)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .map_err(|err| format!("No se pudo abrir cmd.exe: {err}"))?;
+        return Ok(());
+    }
+
     let shell = preferred_powershell();
     // Si caemos a Windows PowerShell 5.1 tras heredarse PSModulePath de PowerShell 7,
-    // cmdlets integrados como `Get-FileHash` pueden no encontrarse sin limpiar/cargar el módulo.
+    // cmdlets integrados como `Get-FileHash` pueden no encontrarse sin cargar el módulo.
     let module_bootstrap = if shell == "powershell.exe" {
         "if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { $env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue }\n"
     } else {
         ""
+    };
+
+    let body = if let Some(marker) = done_marker {
+        format!(
+            "try {{\n{command_line}\n}} finally {{\nSet-Content -LiteralPath {} -Value 'done' -ErrorAction SilentlyContinue\n}}",
+            quote_for_shell(&marker.to_string_lossy())
+        )
+    } else {
+        command_line.to_string()
     };
 
     let script = format!(
@@ -176,7 +262,7 @@ fn spawn_in_terminal(
          Write-Host {} -ForegroundColor Cyan\n\
          Write-Host 'OLLAMA_CONTEXT_LENGTH={context_tokens} | AGENT_HUB_CONTEXT_TOKENS={context_tokens}' -ForegroundColor DarkGray\n\
          Write-Host ''\n\
-         {command_line}\n",
+         {body}\n",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
@@ -184,7 +270,6 @@ fn spawn_in_terminal(
     // del comando como separadores de pestañas/paneles.
     let encoded = encode_powershell_command(&script);
 
-    // Preferimos Windows Terminal si está instalado; si no, abrimos consola de PowerShell.
     if which::which("wt").is_ok() {
         Command::new("wt")
             .env_remove("PSModulePath")
@@ -228,9 +313,14 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
+    _use_cmd: bool,
+    done_marker: Option<&Path>,
 ) -> Result<(), String> {
+    let marker_suffix = done_marker
+        .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
+        .unwrap_or_default();
     let inner = format!(
-        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && {command_line}",
+        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
@@ -252,9 +342,14 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
+    _use_cmd: bool,
+    done_marker: Option<&Path>,
 ) -> Result<(), String> {
+    let marker_suffix = done_marker
+        .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
+        .unwrap_or_default();
     let inner = format!(
-        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && {command_line}; echo ''; read -r -p 'Pulsa Enter para cerrar...'",
+        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}; echo ''; read -r -p 'Pulsa Enter para cerrar...'",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );

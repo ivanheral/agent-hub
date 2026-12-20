@@ -1,29 +1,36 @@
 # Agent Hub
 
-Aplicación de escritorio multiplataforma en **Rust** (`eframe` / `egui`) para **detectar**, **instalar**, **actualizar** y **lanzar** agentes de IA locales desde una única interfaz, con un **slider de ventana de contexto** independiente para cada agente.
+Aplicación de escritorio multiplataforma en **Rust** (`eframe` / `egui`) para **detectar**, **instalar**, **actualizar** y **lanzar** agentes de IA en local desde una interfaz minimalista en dos columnas, con **control de ventana de contexto** por agente (`64K` por defecto).
 
 ## Características
 
-- **Detección automática en segundo plano**: comprueba `PATH` y las rutas habituales de instalación (`~/.local/bin`, `~/.hermes/bin`, `~/.cargo/bin`, `~/.opencode/bin`, `~/.bun/bin`, `~/go/bin`, `%APPDATA%\npm`, WinGet, Homebrew, etc.) e intenta obtener la versión de cada agente sin bloquear la interfaz.
-- **Tres acciones por agente**:
-  - **Instalar**: abre una terminal con el comando oficial de instalación según tu sistema operativo.
-  - **Actualizar**: ejecuta el comando oficial de actualización (habilitado cuando el agente está instalado).
-  - **Lanzar**: abre una terminal en la carpeta de trabajo configurada con el ejecutable detectado y las variables de contexto seleccionadas.
-- **Slider de contexto por agente**: pasos discretos desde `4K` hasta `1M` tokens (`4K`, `8K`, `16K`, `32K`, `64K`, `128K`, `200K`, `256K`, `512K`, `1M`). Las preferencias se guardan automáticamente en la carpeta de configuración del usuario (`agent-hub/settings.json`).
-- **Argumentos extra opcionales**: cada tarjeta permite añadir flags personalizados con el marcador `{context}` (por ejemplo `--max-tokens {context}`).
-- **Filtros rápidos**: búsqueda por nombre/descripción, filtro por estado (`Todos`, `Instalados`, `No instalados`) y por categoría (`Coding CLI`, `Personal / Gateway`, `Autónomo`).
+- **Detección automática en segundo plano**: busca en `PATH` y en las rutas habituales de instalación (`~/.local/bin`, `~/.hermes/bin`, `~/.cargo/bin`, `~/.opencode/bin`, `~/.bun/bin`, `~/go/bin`, `%APPDATA%\npm`, WinGet, Homebrew, etc.) e intenta obtener `--version` sin bloquear la interfaz.
+- **Comprobación automática de actualizaciones**: al arrancar (y al refrescar) consulta la última versión publicada en **npm**, **PyPI** o **GitHub Releases** para los agentes instalados y resalta en ámbar/naranja el botón **Actualizar** cuando hay nueva versión.
+- **Tres acciones por agente con iconografía vectorial propia**:
+  - **Instalar**: abre una terminal con el comando oficial según tu sistema operativo (se desactiva si el agente ya está instalado).
+  - **Actualizar**: ejecuta el comando oficial de actualización (se resalta cuando está desactualizado).
+  - **Lanzar**: abre una terminal en la carpeta de trabajo configurada exportando las variables de contexto.
+- **Redetección automática**: tras finalizar **Instalar** o **Actualizar**, Agent Hub detecta automáticamente el nuevo estado y versión sin tener que refrescar a mano.
+- **Slider de contexto por agente**: pasos discretos de `4K` a `1M` tokens (`4K`, `8K`, `16K`, `32K`, `64K`, `128K`, `200K`, `256K`, `512K`, `1M`), inicializado a `64K` para todos los agentes.
+- **Opciones rápidas desde el icono de carpeta**:
+  - **Selector nativo de carpeta (`Examinar...`)** para `cwd`.
+  - **Selector `pwsh` / `cmd`** en Windows para elegir el shell al **Lanzar** (`Instalar`/`Actualizar` siempre usan PowerShell por compatibilidad con los instaladores `.ps1`).
+  - **Catálogo externo `agents.json`**: permite añadir o sobrescribir agentes sin recompilar.
+- **Logotipos oficiales embebidos**: los 17 iconos van incluidos dentro del binario (`include_bytes!`).
+- **Argumentos extra opcionales**: cada tarjeta permite añadir flags personalizados con `{context}` (por ejemplo `--max-tokens {context}`).
+- **Icono de app embebido** tanto en el ejecutable de Windows como en la ventana y el instalador.
 
 ## Cómo funciona el slider de contexto
 
-Al pulsar **Lanzar**, Agent Hub exporta estas variables de entorno en la terminal antes de arrancar el agente:
+Al pulsar **Lanzar**, Agent Hub exporta estas variables de entorno antes de arrancar el agente:
 
 - `AGENT_HUB_CONTEXT_TOKENS`: valor exacto en tokens seleccionado en el slider.
 - `OLLAMA_CONTEXT_LENGTH`: usado automáticamente por Ollama y los agentes conectados a modelos locales vía Ollama.
 - `NUM_CTX`: convención común para scripts y wrappers locales.
 
-Si un agente concreto acepta un flag de CLI específico para la ventana de contexto, puedes configurarlo desplegando **Args extra** e incluyendo `{context}`.
+Si un agente admite un flag de CLI específico para la ventana de contexto, puedes añadirlo en el icono de ajustes de la tarjeta usando `{context}`.
 
-## Catálogo incluido
+## Catálogo integrado
 
 | Agente | Categoría | Repositorio |
 | --- | --- | --- |
@@ -45,9 +52,31 @@ Si un agente concreto acepta un flag de CLI específico para la ventana de conte
 | nanobot | Personal / Gateway | https://github.com/HKUDS/nanobot |
 | Open Interpreter | Autónomo | https://github.com/openinterpreter/openinterpreter |
 
+### Añadir agentes personalizados (`agents.json`)
+
+Puedes abrir o crear `agents.json` desde el panel de carpeta en la barra superior (`%APPDATA%\agent-hub\agents.json` en Windows, `~/.config/agent-hub/agents.json` en Linux/macOS):
+
+```json
+[
+  {
+    "id": "mi-agente",
+    "name": "Mi Agente",
+    "description": "Descripción breve",
+    "category": "CodingCli",
+    "binaries": ["mi-agente"],
+    "repo_url": "https://github.com/usuario/mi-agente",
+    "install_win": "npm install -g mi-agente",
+    "update_win": "npm install -g mi-agente@latest",
+    "install_unix": "npm install -g mi-agente",
+    "update_unix": "npm install -g mi-agente@latest",
+    "launch_cmd": "mi-agente"
+  }
+]
+```
+
 ## Compilar y ejecutar
 
-Requisitos: Rust estable (`cargo`). En Linux, `eframe` puede requerir librerías de sistema estándar (`libxcb`, `libxkbcommon`, `libssl-dev` o equivalentes de tu distro).
+Requisitos: Rust estable (`cargo`). En Linux pueden ser necesarias `libxcb`, `libxkbcommon`, `libssl-dev` y `libgtk-3-dev` (para `eframe` y `rfd`).
 
 ```bash
 cargo run --release
@@ -67,18 +96,24 @@ Con [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado (`winget install
 .\installer\build-installer.ps1
 ```
 
-Genera `dist\AgentHub-Setup-0.1.0.exe` con el icono `assets\icon.ico` embebido tanto en el instalador como en `agent-hub.exe`.
+Genera `dist\AgentHub-Setup-0.1.0.exe` con el icono `assets\icon.ico` embebido en el instalador y en `agent-hub.exe`.
 
 ## Estructura del proyecto
 
 ```text
+.github/workflows/release.yml   # CI/CD multiplataforma (Windows, macOS, Linux)
+assets/                         # Icono de la app y logotipos embebidos
+installer/                      # Script Inno Setup y helper de compilación
 src/
-├── main.rs      # Punto de entrada eframe
-├── app.rs       # Interfaz gráfica egui (cabecera, filtros, tarjetas, slider)
-├── catalog.rs   # Catálogo de agentes, presets de contexto y comandos por SO
-├── config.rs    # Persistencia JSON de preferencias y contexto por agente
-├── detector.rs  # Detección de binarios y obtención de versiones
-└── runner.rs    # Ejecución multiplataforma en terminal con variables de contexto
+├── main.rs       # Punto de entrada eframe e icono de ventana
+├── app.rs        # Interfaz minimalista en 2 columnas y lógica de UI
+├── catalog.rs    # Catálogo integrado y carga de agents.json externo
+├── config.rs     # Persistencia JSON (cwd, shell de lanzamiento, contexto)
+├── detector.rs   # Detección de binarios y obtención de versiones
+├── icons.rs      # Caché de texturas PNG embebidas
+├── runner.rs     # Ejecución multiplataforma (pwsh/cmd/Terminal) y marcador fin
+├── ui_icons.rs   # Iconografía vectorial dibujada con egui::Painter
+└── updater.rs    # Comprobación remota de actualizaciones y semver
 ```
 
 ## Licencia
