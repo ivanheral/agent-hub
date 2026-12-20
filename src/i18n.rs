@@ -327,6 +327,20 @@ impl Strings {
         }
     }
 
+    pub fn tip_theme_dark(&self) -> &'static str {
+        match self.lang {
+            Language::Es => "Cambiar a tema oscuro",
+            Language::En => "Switch to dark theme",
+        }
+    }
+
+    pub fn tip_theme_light(&self) -> &'static str {
+        match self.lang {
+            Language::Es => "Cambiar a tema claro",
+            Language::En => "Switch to light theme",
+        }
+    }
+
     pub fn dot_outdated(&self) -> &'static str {
         match self.lang {
             Language::Es => "Instalado · actualización disponible",

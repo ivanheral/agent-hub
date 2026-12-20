@@ -22,6 +22,15 @@ impl LaunchShell {
     }
 }
 
+/// Tema visual de la interfaz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
 /// Preferencias guardadas por cada agente.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSettings {
@@ -45,6 +54,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub language: Option<Language>,
     #[serde(default)]
+    pub theme: Theme,
+    #[serde(default)]
     pub agents: HashMap<String, AgentSettings>,
 }
 
@@ -55,6 +66,7 @@ impl Default for AppConfig {
             launch_shell: LaunchShell::PowerShell,
             global_context_tokens: default_global_context(),
             language: None,
+            theme: Theme::Light,
             agents: HashMap::new(),
         }
     }
@@ -125,6 +137,7 @@ impl AppConfig {
             launch_shell: LaunchShell::PowerShell,
             global_context_tokens: default_global_context(),
             language: None,
+            theme: Theme::Light,
             agents: HashMap::new(),
         }
     }

@@ -1,7 +1,7 @@
 use crate::catalog::{
     AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
-use crate::config::{AppConfig, LaunchShell};
+use crate::config::{AppConfig, LaunchShell, Theme};
 use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::i18n::{ActionKey, Language, Strings};
@@ -17,6 +17,138 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+
+#[derive(Clone, Copy)]
+struct Palette {
+    canvas: Color32,
+    top_bg: Color32,
+    bottom_bg: Color32,
+    card_bg: Color32,
+    card_border: Color32,
+    card_installed_bg: Color32,
+    card_installed_border: Color32,
+    card_outdated_bg: Color32,
+    card_outdated_border: Color32,
+    bar_border: Color32,
+    text_primary: Color32,
+    text_secondary: Color32,
+    text_muted: Color32,
+    surface_subtle: Color32,
+    surface_subtle_border: Color32,
+    surface_hover: Color32,
+    ctx_bg: Color32,
+    ctx_border: Color32,
+    ctx_label: Color32,
+    ctx_value: Color32,
+    disabled_bg: Color32,
+    disabled_fg: Color32,
+    disabled_border: Color32,
+    update_idle_bg: Color32,
+    update_idle_fg: Color32,
+    update_idle_border: Color32,
+    outdated_pill_bg: Color32,
+    outdated_pill_border: Color32,
+    outdated_pill_fg: Color32,
+    icon_fg: Color32,
+    icon_active_bg: Color32,
+    logo_bg: Color32,
+    logo_border: Color32,
+    pill_idle_bg: Color32,
+    pill_idle_fg: Color32,
+    pill_idle_hover: Color32,
+    pill_idle_border: Color32,
+    active_neutral_bg: Color32,
+    active_neutral_fg: Color32,
+}
+
+impl Palette {
+    fn for_theme(theme: Theme) -> Self {
+        match theme {
+            Theme::Light => Self {
+                canvas: Color32::from_rgb(236, 239, 244),
+                top_bg: Color32::from_rgb(248, 250, 252),
+                bottom_bg: Color32::from_rgb(229, 233, 240),
+                card_bg: Color32::WHITE,
+                card_border: Color32::from_rgb(218, 224, 233),
+                card_installed_bg: Color32::from_rgb(242, 253, 246),
+                card_installed_border: Color32::from_rgb(134, 239, 172),
+                card_outdated_bg: Color32::from_rgb(255, 251, 235),
+                card_outdated_border: Color32::from_rgb(245, 158, 11),
+                bar_border: Color32::from_rgb(218, 224, 233),
+                text_primary: Color32::from_rgb(15, 23, 42),
+                text_secondary: Color32::from_rgb(100, 116, 139),
+                text_muted: Color32::from_rgb(120, 132, 150),
+                surface_subtle: Color32::from_rgb(241, 245, 249),
+                surface_subtle_border: Color32::from_rgb(220, 226, 235),
+                surface_hover: Color32::from_rgb(226, 232, 240),
+                ctx_bg: Color32::from_rgb(239, 246, 255),
+                ctx_border: Color32::from_rgb(191, 219, 254),
+                ctx_label: Color32::from_rgb(30, 64, 175),
+                ctx_value: Color32::from_rgb(37, 99, 235),
+                disabled_bg: Color32::from_rgb(241, 245, 249),
+                disabled_fg: Color32::from_rgb(168, 178, 192),
+                disabled_border: Color32::from_rgb(226, 232, 240),
+                update_idle_bg: Color32::from_rgb(229, 234, 241),
+                update_idle_fg: Color32::from_rgb(71, 85, 105),
+                update_idle_border: Color32::from_rgb(208, 216, 228),
+                outdated_pill_bg: Color32::from_rgb(254, 243, 199),
+                outdated_pill_border: Color32::from_rgb(251, 191, 36),
+                outdated_pill_fg: Color32::from_rgb(180, 83, 9),
+                icon_fg: Color32::from_rgb(90, 104, 124),
+                icon_active_bg: Color32::from_rgb(219, 234, 254),
+                logo_bg: Color32::from_rgb(248, 250, 252),
+                logo_border: Color32::from_rgb(226, 232, 240),
+                pill_idle_bg: Color32::from_rgb(238, 242, 246),
+                pill_idle_fg: Color32::from_rgb(71, 85, 105),
+                pill_idle_hover: Color32::from_rgb(226, 232, 240),
+                pill_idle_border: Color32::from_rgb(220, 226, 235),
+                active_neutral_bg: Color32::from_rgb(15, 23, 42),
+                active_neutral_fg: Color32::WHITE,
+            },
+            Theme::Dark => Self {
+                canvas: Color32::from_rgb(15, 18, 25),
+                top_bg: Color32::from_rgb(20, 25, 35),
+                bottom_bg: Color32::from_rgb(12, 15, 22),
+                card_bg: Color32::from_rgb(24, 30, 42),
+                card_border: Color32::from_rgb(38, 47, 64),
+                card_installed_bg: Color32::from_rgb(18, 34, 28),
+                card_installed_border: Color32::from_rgb(34, 110, 76),
+                card_outdated_bg: Color32::from_rgb(41, 30, 15),
+                card_outdated_border: Color32::from_rgb(217, 119, 6),
+                bar_border: Color32::from_rgb(34, 42, 57),
+                text_primary: Color32::from_rgb(241, 245, 249),
+                text_secondary: Color32::from_rgb(148, 163, 184),
+                text_muted: Color32::from_rgb(100, 116, 139),
+                surface_subtle: Color32::from_rgb(30, 38, 52),
+                surface_subtle_border: Color32::from_rgb(46, 57, 76),
+                surface_hover: Color32::from_rgb(42, 52, 70),
+                ctx_bg: Color32::from_rgb(26, 39, 64),
+                ctx_border: Color32::from_rgb(45, 72, 118),
+                ctx_label: Color32::from_rgb(147, 197, 253),
+                ctx_value: Color32::from_rgb(96, 165, 250),
+                disabled_bg: Color32::from_rgb(30, 36, 48),
+                disabled_fg: Color32::from_rgb(82, 94, 112),
+                disabled_border: Color32::from_rgb(42, 51, 66),
+                update_idle_bg: Color32::from_rgb(38, 46, 62),
+                update_idle_fg: Color32::from_rgb(186, 200, 220),
+                update_idle_border: Color32::from_rgb(56, 68, 90),
+                outdated_pill_bg: Color32::from_rgb(69, 42, 12),
+                outdated_pill_border: Color32::from_rgb(217, 119, 6),
+                outdated_pill_fg: Color32::from_rgb(252, 211, 77),
+                icon_fg: Color32::from_rgb(148, 163, 184),
+                icon_active_bg: Color32::from_rgb(30, 58, 102),
+                logo_bg: Color32::from_rgb(240, 243, 248),
+                logo_border: Color32::from_rgb(52, 62, 82),
+                pill_idle_bg: Color32::from_rgb(28, 35, 48),
+                pill_idle_fg: Color32::from_rgb(176, 190, 210),
+                pill_idle_hover: Color32::from_rgb(42, 52, 70),
+                pill_idle_border: Color32::from_rgb(46, 57, 76),
+                active_neutral_bg: Color32::from_rgb(241, 245, 249),
+                active_neutral_fg: Color32::from_rgb(15, 23, 42),
+            },
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StatusFilter {
@@ -76,6 +208,7 @@ pub struct AgentHubApp {
     logos: LogoCache,
     config: AppConfig,
     lang: Language,
+    applied_theme: Option<Theme>,
     search: String,
     status_filter: StatusFilter,
     category_filter: CategoryFilter,
@@ -88,7 +221,6 @@ pub struct AgentHubApp {
     scanning: bool,
     config_dirty: bool,
     feedback: Option<(String, bool)>,
-    styled: bool,
 }
 
 impl AgentHubApp {
@@ -109,6 +241,7 @@ impl AgentHubApp {
             logos: LogoCache::default(),
             config,
             lang,
+            applied_theme: None,
             search: String::new(),
             status_filter: StatusFilter::All,
             category_filter: CategoryFilter::All,
@@ -121,36 +254,39 @@ impl AgentHubApp {
             scanning: false,
             config_dirty: false,
             feedback: initial_feedback,
-            styled: false,
         };
         app.start_scan();
         app
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        if self.styled {
+        let theme = self.config.theme;
+        if self.applied_theme == Some(theme) {
             return;
         }
-        self.styled = true;
+        self.applied_theme = Some(theme);
+        let p = Palette::for_theme(theme);
 
-        let mut visuals = egui::Visuals::light();
-        visuals.panel_fill = Color32::from_rgb(236, 239, 244);
-        visuals.window_fill = Color32::WHITE;
-        visuals.extreme_bg_color = Color32::WHITE;
-        visuals.widgets.noninteractive.bg_fill = Color32::WHITE;
-        visuals.widgets.noninteractive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 233));
-        visuals.widgets.noninteractive.fg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(30, 41, 59));
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(241, 245, 249);
-        visuals.widgets.inactive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235));
-        visuals.widgets.inactive.fg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(51, 65, 85));
+        let mut visuals = match theme {
+            Theme::Light => egui::Visuals::light(),
+            Theme::Dark => egui::Visuals::dark(),
+        };
+        visuals.panel_fill = p.canvas;
+        visuals.window_fill = p.card_bg;
+        visuals.extreme_bg_color = match theme {
+            Theme::Light => Color32::WHITE,
+            Theme::Dark => Color32::from_rgb(11, 14, 20),
+        };
+        visuals.widgets.noninteractive.bg_fill = p.card_bg;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.bar_border);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
+        visuals.widgets.inactive.bg_fill = p.surface_subtle;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.surface_subtle_border);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.pill_idle_fg);
         visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(226, 232, 240);
+        visuals.widgets.hovered.bg_fill = p.surface_hover;
         visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
-        visuals.widgets.active.bg_fill = Color32::from_rgb(203, 213, 225);
+        visuals.widgets.active.bg_fill = p.surface_hover;
         visuals.widgets.active.corner_radius = CornerRadius::same(6);
         visuals.selection.bg_fill = Color32::from_rgb(37, 99, 235);
         visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
@@ -229,9 +365,10 @@ impl AgentHubApp {
         self.pending_actions.retain(|pending| {
             if pending.marker.exists() {
                 let _ = fs::remove_file(&pending.marker);
-                finished_msg = Some(
-                    s.action_completed(s.action_label(action_key(pending.action)), &pending.agent_name),
-                );
+                finished_msg = Some(s.action_completed(
+                    s.action_label(action_key(pending.action)),
+                    &pending.agent_name,
+                ));
                 false
             } else {
                 true
@@ -408,7 +545,7 @@ impl AgentHubApp {
         }
     }
 
-    fn render_toolbar(&mut self, ui: &mut egui::Ui) {
+    fn render_toolbar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let s = Strings::new(self.lang);
         let total = self.catalog.len();
         let installed_count = self.statuses.values().filter(|st| st.installed).count();
@@ -423,18 +560,12 @@ impl AgentHubApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
 
-            ui_icons::inline_icon(
-                ui,
-                Icon::Hub,
-                16.0,
-                Color32::from_rgb(37, 99, 235),
-                1.6,
-            );
+            ui_icons::inline_icon(ui, Icon::Hub, 16.0, p.ctx_value, 1.6);
             ui.label(
                 RichText::new("Agent Hub")
                     .font(FontId::proportional(14.0))
                     .strong()
-                    .color(Color32::from_rgb(15, 23, 42)),
+                    .color(p.text_primary),
             );
 
             ui.add_space(2.0);
@@ -443,8 +574,9 @@ impl AgentHubApp {
                 ui,
                 &s.filter_all(total),
                 self.status_filter == StatusFilter::All,
-                Color32::from_rgb(15, 23, 42),
-                Color32::WHITE,
+                p.active_neutral_bg,
+                p.active_neutral_fg,
+                p,
             )
             .clicked()
             {
@@ -456,6 +588,7 @@ impl AgentHubApp {
                 self.status_filter == StatusFilter::Installed,
                 Color32::from_rgb(22, 163, 74),
                 Color32::WHITE,
+                p,
             )
             .clicked()
             {
@@ -468,6 +601,7 @@ impl AgentHubApp {
                     self.status_filter == StatusFilter::Outdated,
                     Color32::from_rgb(234, 88, 12),
                     Color32::WHITE,
+                    p,
                 )
                 .on_hover_text(s.tip_filter_updates())
                 .clicked()
@@ -481,6 +615,7 @@ impl AgentHubApp {
                 self.status_filter == StatusFilter::Missing,
                 Color32::from_rgb(71, 85, 105),
                 Color32::WHITE,
+                p,
             )
             .clicked()
             {
@@ -488,36 +623,43 @@ impl AgentHubApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
 
                 if busy {
                     ui.add_sized([24.0, 24.0], egui::Spinner::new().size(13.0))
                         .on_hover_text(s.tip_scanning());
-                } else if ui_icons::icon_button(
-                    ui,
-                    Icon::Refresh,
-                    24.0,
-                    Color32::from_rgb(51, 65, 85),
-                    None,
-                    true,
-                )
-                .on_hover_text(s.tip_refresh())
-                .clicked()
+                } else if ui_icons::icon_button(ui, Icon::Refresh, 24.0, p.icon_fg, None, true)
+                    .on_hover_text(s.tip_refresh())
+                    .clicked()
                 {
                     self.reload_and_scan();
                 }
 
-                let folder_active = self
-                    .show_cwd_editor
-                    .then_some(Color32::from_rgb(219, 234, 254));
+                // Selector de tema claro / oscuro
+                let (theme_icon, theme_tip) = match self.config.theme {
+                    Theme::Light => (Icon::Moon, s.tip_theme_dark()),
+                    Theme::Dark => (Icon::Sun, s.tip_theme_light()),
+                };
+                if ui_icons::icon_button(ui, theme_icon, 24.0, p.icon_fg, None, true)
+                    .on_hover_text(theme_tip)
+                    .clicked()
+                {
+                    self.config.theme = match self.config.theme {
+                        Theme::Light => Theme::Dark,
+                        Theme::Dark => Theme::Light,
+                    };
+                    self.config_dirty = true;
+                }
+
+                let folder_active = self.show_cwd_editor.then_some(p.icon_active_bg);
                 if ui_icons::icon_button(
                     ui,
                     Icon::Folder,
                     24.0,
                     if self.show_cwd_editor {
-                        Color32::from_rgb(37, 99, 235)
+                        p.ctx_value
                     } else {
-                        Color32::from_rgb(71, 85, 105)
+                        p.icon_fg
                     },
                     folder_active,
                     true,
@@ -532,9 +674,9 @@ impl AgentHubApp {
                     .selected_text(
                         RichText::new(self.category_filter.label(&s))
                             .size(10.8)
-                            .color(Color32::from_rgb(51, 65, 85)),
+                            .color(p.pill_idle_fg),
                     )
-                    .width(74.0)
+                    .width(72.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut self.category_filter,
@@ -559,37 +701,30 @@ impl AgentHubApp {
                     });
 
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(241, 245, 249))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235)))
+                    .fill(p.surface_subtle)
+                    .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(Margin::symmetric(6, 2))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            ui_icons::inline_icon(
-                                ui,
-                                Icon::Search,
-                                11.5,
-                                Color32::from_rgb(100, 116, 139),
-                                1.5,
-                            );
+                            ui_icons::inline_icon(ui, Icon::Search, 11.5, p.text_secondary, 1.5);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.search)
                                     .frame(false)
                                     .hint_text(s.search_hint())
-                                    .desired_width(92.0),
+                                    .desired_width(88.0),
                             );
                         });
                     });
 
                 ui.separator();
 
-                // Slider único global de contexto
                 let mut preset_idx = nearest_preset_index(self.config.global_context_tokens);
                 let selected_tokens = CONTEXT_PRESETS[preset_idx];
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(239, 246, 255))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(191, 219, 254)))
+                    .fill(p.ctx_bg)
+                    .stroke(Stroke::new(1.0_f32, p.ctx_border))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(Margin::symmetric(7, 2))
                     .show(ui, |ui| {
@@ -600,20 +735,16 @@ impl AgentHubApp {
                                     .size(9.8)
                                     .monospace()
                                     .strong()
-                                    .color(Color32::from_rgb(30, 64, 175)),
+                                    .color(p.ctx_label),
                             )
                             .on_hover_text(s.tip_ctx_label());
 
-                            ui.spacing_mut().slider_width = 104.0;
+                            ui.spacing_mut().slider_width = 96.0;
                             let slider =
                                 egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
                                     .show_value(false)
                                     .trailing_fill(true);
-                            if ui
-                                .add(slider)
-                                .on_hover_text(s.tip_ctx_slider())
-                                .changed()
-                            {
+                            if ui.add(slider).on_hover_text(s.tip_ctx_slider()).changed() {
                                 let next = CONTEXT_PRESETS[preset_idx];
                                 self.config.global_context_tokens = next;
                                 self.config_dirty = true;
@@ -630,7 +761,7 @@ impl AgentHubApp {
                                         .size(10.8)
                                         .monospace()
                                         .strong()
-                                        .color(Color32::from_rgb(37, 99, 235)),
+                                        .color(p.ctx_value),
                                 ),
                             )
                             .on_hover_text(format!("{selected_tokens} tokens"));
@@ -643,13 +774,7 @@ impl AgentHubApp {
             ui.add_space(5.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui_icons::inline_icon(
-                    ui,
-                    Icon::Folder,
-                    12.0,
-                    Color32::from_rgb(100, 116, 139),
-                    1.4,
-                );
+                ui_icons::inline_icon(ui, Icon::Folder, 12.0, p.text_secondary, 1.4);
 
                 let reserved = if cfg!(windows) { 360.0 } else { 250.0 };
                 let resp = ui.add(
@@ -675,7 +800,7 @@ impl AgentHubApp {
                     ui.label(
                         RichText::new(s.launch_in())
                             .size(10.5)
-                            .color(Color32::from_rgb(100, 116, 139)),
+                            .color(p.text_secondary),
                     );
                     if filter_pill(
                         ui,
@@ -683,6 +808,7 @@ impl AgentHubApp {
                         self.config.launch_shell == LaunchShell::PowerShell,
                         Color32::from_rgb(37, 99, 235),
                         Color32::WHITE,
+                        p,
                     )
                     .on_hover_text(s.tip_pwsh())
                     .clicked()
@@ -696,6 +822,7 @@ impl AgentHubApp {
                         self.config.launch_shell == LaunchShell::Cmd,
                         Color32::from_rgb(37, 99, 235),
                         Color32::WHITE,
+                        p,
                     )
                     .on_hover_text(s.tip_cmd())
                     .clicked()
@@ -721,8 +848,9 @@ impl AgentHubApp {
                             ui,
                             lang.code(),
                             self.lang == lang,
-                            Color32::from_rgb(15, 23, 42),
-                            Color32::WHITE,
+                            p.active_neutral_bg,
+                            p.active_neutral_fg,
+                            p,
                         )
                         .on_hover_text(format!("{} · {}", lang.label(), s.tip_lang()))
                         .clicked()
@@ -743,6 +871,7 @@ impl AgentHubApp {
         ctx: &egui::Context,
         spec: &AgentSpec,
         card_w: f32,
+        p: &Palette,
     ) {
         let s = Strings::new(self.lang);
         let status = self.statuses.get(&spec.id).cloned();
@@ -751,24 +880,24 @@ impl AgentHubApp {
         let exe_path = status
             .as_ref()
             .and_then(|st| st.executable.as_ref())
-            .map(|p| p.to_string_lossy().into_owned());
+            .map(|path| path.to_string_lossy().into_owned());
         let update_state = self.updates.get(&spec.id).cloned();
         let is_outdated = matches!(update_state, Some(UpdateState::Outdated { .. }));
 
         let border_color = if is_outdated {
-            Color32::from_rgb(245, 158, 11)
+            p.card_outdated_border
         } else if installed {
-            Color32::from_rgb(134, 239, 172)
+            p.card_installed_border
         } else {
-            Color32::from_rgb(218, 224, 233)
+            p.card_border
         };
 
         let bg_color = if is_outdated {
-            Color32::from_rgb(255, 251, 235)
+            p.card_outdated_bg
         } else if installed {
-            Color32::from_rgb(242, 253, 246)
+            p.card_installed_bg
         } else {
-            Color32::WHITE
+            p.card_bg
         };
 
         let pad_x: i8 = 9;
@@ -795,8 +924,8 @@ impl AgentHubApp {
 
                             let texture_id = self.logos.get(ctx, &spec.id).map(|t| t.id());
                             egui::Frame::new()
-                                .fill(Color32::from_rgb(248, 250, 252))
-                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
+                                .fill(p.logo_bg)
+                                .stroke(Stroke::new(1.0_f32, p.logo_border))
                                 .corner_radius(CornerRadius::same(6))
                                 .inner_margin(Margin::same(1))
                                 .show(ui, |ui| {
@@ -827,9 +956,9 @@ impl AgentHubApp {
                             let dot_color = if is_outdated {
                                 Color32::from_rgb(234, 88, 12)
                             } else if installed {
-                                Color32::from_rgb(22, 163, 74)
+                                Color32::from_rgb(34, 197, 94)
                             } else {
-                                Color32::from_rgb(148, 163, 184)
+                                Color32::from_rgb(120, 134, 154)
                             };
                             let dot_tip = if is_outdated {
                                 s.dot_outdated()
@@ -848,7 +977,7 @@ impl AgentHubApp {
                                 RichText::new(&spec.name)
                                     .size(13.0)
                                     .strong()
-                                    .color(Color32::from_rgb(15, 23, 42)),
+                                    .color(p.text_primary),
                             )
                             .on_hover_text(format!(
                                 "{} · {}\n{}",
@@ -866,20 +995,17 @@ impl AgentHubApp {
                                     RichText::new(ver_short)
                                         .size(9.8)
                                         .monospace()
-                                        .color(Color32::from_rgb(100, 116, 139)),
+                                        .color(p.text_secondary),
                                 );
-                                if let Some(ref p) = exe_path {
-                                    ver_resp.on_hover_text(p);
+                                if let Some(ref path) = exe_path {
+                                    ver_resp.on_hover_text(path);
                                 }
 
                                 match &update_state {
                                     Some(UpdateState::Outdated { latest }) => {
                                         egui::Frame::new()
-                                            .fill(Color32::from_rgb(254, 243, 199))
-                                            .stroke(Stroke::new(
-                                                1.0_f32,
-                                                Color32::from_rgb(251, 191, 36),
-                                            ))
+                                            .fill(p.outdated_pill_bg)
+                                            .stroke(Stroke::new(1.0_f32, p.outdated_pill_border))
                                             .corner_radius(CornerRadius::same(7))
                                             .inner_margin(Margin::symmetric(4, 0))
                                             .show(ui, |ui| {
@@ -889,7 +1015,7 @@ impl AgentHubApp {
                                                         ui,
                                                         Icon::Update,
                                                         8.5,
-                                                        Color32::from_rgb(180, 83, 9),
+                                                        p.outdated_pill_fg,
                                                         1.5,
                                                     );
                                                     ui.label(
@@ -897,7 +1023,7 @@ impl AgentHubApp {
                                                             .size(9.2)
                                                             .monospace()
                                                             .strong()
-                                                            .color(Color32::from_rgb(180, 83, 9)),
+                                                            .color(p.outdated_pill_fg),
                                                     );
                                                 });
                                             });
@@ -907,7 +1033,7 @@ impl AgentHubApp {
                                             ui,
                                             Icon::Check,
                                             10.5,
-                                            Color32::from_rgb(22, 163, 74),
+                                            Color32::from_rgb(34, 197, 94),
                                             1.7,
                                         )
                                         .on_hover_text(s.up_to_date(latest));
@@ -922,7 +1048,6 @@ impl AgentHubApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                                // Lanzar (Play)
                                 let launch_resp = ui_icons::filled_icon_button(
                                     ui,
                                     Icon::Play,
@@ -930,17 +1055,17 @@ impl AgentHubApp {
                                     if installed {
                                         Color32::from_rgb(22, 163, 74)
                                     } else {
-                                        Color32::from_rgb(241, 245, 249)
+                                        p.disabled_bg
                                     },
                                     if installed {
                                         Color32::WHITE
                                     } else {
-                                        Color32::from_rgb(168, 178, 192)
+                                        p.disabled_fg
                                     },
                                     if installed {
                                         Stroke::NONE
                                     } else {
-                                        Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240))
+                                        Stroke::new(1.0_f32, p.disabled_border)
                                     },
                                     installed,
                                 )
@@ -957,13 +1082,12 @@ impl AgentHubApp {
                                     self.trigger_action(spec, AgentAction::Launch);
                                 }
 
-                                // Actualizar (Update)
                                 let (update_fill, update_fg, update_stroke, update_tip) =
                                     if !installed {
                                         (
-                                            Color32::from_rgb(241, 245, 249),
-                                            Color32::from_rgb(168, 178, 192),
-                                            Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)),
+                                            p.disabled_bg,
+                                            p.disabled_fg,
+                                            Stroke::new(1.0_f32, p.disabled_border),
                                             s.tip_update_disabled().to_string(),
                                         )
                                     } else if let Some(UpdateState::Outdated { latest }) =
@@ -977,9 +1101,9 @@ impl AgentHubApp {
                                         )
                                     } else {
                                         (
-                                            Color32::from_rgb(229, 234, 241),
-                                            Color32::from_rgb(71, 85, 105),
-                                            Stroke::new(1.0_f32, Color32::from_rgb(208, 216, 228)),
+                                            p.update_idle_bg,
+                                            p.update_idle_fg,
+                                            Stroke::new(1.0_f32, p.update_idle_border),
                                             s.tip_update(spec.update_cmd()),
                                         )
                                     };
@@ -997,7 +1121,6 @@ impl AgentHubApp {
                                     self.trigger_action(spec, AgentAction::Update);
                                 }
 
-                                // Instalar (Download)
                                 let install_resp = ui_icons::filled_icon_button(
                                     ui,
                                     Icon::Download,
@@ -1005,17 +1128,17 @@ impl AgentHubApp {
                                     if !installed {
                                         Color32::from_rgb(37, 99, 235)
                                     } else {
-                                        Color32::from_rgb(241, 245, 249)
+                                        p.disabled_bg
                                     },
                                     if !installed {
                                         Color32::WHITE
                                     } else {
-                                        Color32::from_rgb(168, 178, 192)
+                                        p.disabled_fg
                                     },
                                     if !installed {
                                         Stroke::NONE
                                     } else {
-                                        Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240))
+                                        Stroke::new(1.0_f32, p.disabled_border)
                                     },
                                     !installed,
                                 )
@@ -1030,13 +1153,12 @@ impl AgentHubApp {
 
                                 ui.add_space(3.0);
 
-                                // Desinstalar (Trash)
                                 if installed && !spec.uninstall_cmd().trim().is_empty() {
                                     if ui_icons::icon_button(
                                         ui,
                                         Icon::Trash,
                                         21.0,
-                                        Color32::from_rgb(220, 38, 38),
+                                        Color32::from_rgb(239, 68, 68),
                                         None,
                                         true,
                                     )
@@ -1055,19 +1177,13 @@ impl AgentHubApp {
                                     }
                                 }
 
-                                // Args extra (Sliders)
                                 let is_expanded = self.expanded_advanced.contains(&spec.id);
-                                let args_bg =
-                                    is_expanded.then_some(Color32::from_rgb(219, 234, 254));
+                                let args_bg = is_expanded.then_some(p.icon_active_bg);
                                 if ui_icons::icon_button(
                                     ui,
                                     Icon::Sliders,
                                     21.0,
-                                    if is_expanded {
-                                        Color32::from_rgb(37, 99, 235)
-                                    } else {
-                                        Color32::from_rgb(120, 134, 154)
-                                    },
+                                    if is_expanded { p.ctx_value } else { p.icon_fg },
                                     args_bg,
                                     true,
                                 )
@@ -1081,12 +1197,11 @@ impl AgentHubApp {
                                     }
                                 }
 
-                                // GitHub (Code)
                                 if ui_icons::icon_button(
                                     ui,
                                     Icon::Code,
                                     21.0,
-                                    Color32::from_rgb(110, 124, 144),
+                                    p.icon_fg,
                                     None,
                                     true,
                                 )
@@ -1096,13 +1211,12 @@ impl AgentHubApp {
                                     let _ = open::that(&spec.repo_url);
                                 }
 
-                                // URL oficial (Globe) — presente en TODOS los agentes
                                 let url = spec.website_url.as_deref().unwrap_or(&spec.repo_url);
                                 if ui_icons::icon_button(
                                     ui,
                                     Icon::Globe,
                                     21.0,
-                                    Color32::from_rgb(110, 124, 144),
+                                    p.icon_fg,
                                     None,
                                     true,
                                 )
@@ -1141,33 +1255,34 @@ impl eframe::App for AgentHubApp {
         self.poll_pending_actions(ctx);
         self.poll_scan(ctx);
 
+        let p = Palette::for_theme(self.config.theme);
         let s = Strings::new(self.lang);
 
         egui::TopBottomPanel::top("top_panel")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(248, 250, 252))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(218, 224, 233)))
+                    .fill(p.top_bg)
+                    .stroke(Stroke::new(1.0_f32, p.bar_border))
                     .inner_margin(Margin::symmetric(14, 6)),
             )
             .show(ctx, |ui| {
-                self.render_toolbar(ui);
+                self.render_toolbar(ui, &p);
             });
 
         egui::TopBottomPanel::bottom("bottom_panel")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(229, 233, 240))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(215, 221, 230)))
+                    .fill(p.bottom_bg)
+                    .stroke(Stroke::new(1.0_f32, p.bar_border))
                     .inner_margin(Margin::symmetric(14, 4)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if let Some((msg, is_err)) = &self.feedback {
                         let color = if *is_err {
-                            Color32::from_rgb(220, 38, 38)
+                            Color32::from_rgb(239, 68, 68)
                         } else {
-                            Color32::from_rgb(100, 116, 139)
+                            p.text_secondary
                         };
                         ui.add(
                             egui::Label::new(RichText::new(msg).size(10.8).color(color)).truncate(),
@@ -1184,16 +1299,10 @@ impl eframe::App for AgentHubApp {
                             RichText::new(short_cwd)
                                 .size(10.5)
                                 .monospace()
-                                .color(Color32::from_rgb(120, 132, 150)),
+                                .color(p.text_muted),
                         )
                         .on_hover_text(&self.config.working_dir);
-                        ui_icons::inline_icon(
-                            ui,
-                            Icon::Folder,
-                            11.0,
-                            Color32::from_rgb(120, 132, 150),
-                            1.3,
-                        );
+                        ui_icons::inline_icon(ui, Icon::Folder, 11.0, p.text_muted, 1.3);
                     });
                 });
             });
@@ -1201,7 +1310,7 @@ impl eframe::App for AgentHubApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(236, 239, 244))
+                    .fill(p.canvas)
                     .inner_margin(Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
@@ -1241,7 +1350,6 @@ impl eframe::App for AgentHubApp {
                 let avail_w = ui.available_width();
                 let scrollbar_gutter = 14.0_f32;
                 let gap = 5.0_f32;
-                let cols: usize = 1;
                 let card_w = (avail_w - scrollbar_gutter).max(320.0);
 
                 egui::ScrollArea::vertical()
@@ -1253,19 +1361,14 @@ impl eframe::App for AgentHubApp {
                                 ui.label(
                                     RichText::new(s.empty_filter())
                                         .size(12.5)
-                                        .color(Color32::from_rgb(100, 116, 139)),
+                                        .color(p.text_secondary),
                                 );
                             });
                             return;
                         }
 
-                        for row in visible.chunks(cols) {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for spec in row {
-                                    self.render_agent_card(ui, ctx, spec, card_w);
-                                }
-                            });
+                        for spec in &visible {
+                            self.render_agent_card(ui, ctx, spec, card_w, &p);
                             ui.add_space(gap);
                         }
                     });
@@ -1281,12 +1384,13 @@ fn filter_pill(
     active: bool,
     active_bg: Color32,
     active_fg: Color32,
+    p: &Palette,
 ) -> egui::Response {
     let font = FontId::proportional(10.8);
     let fg = if active {
         active_fg
     } else {
-        Color32::from_rgb(71, 85, 105)
+        p.pill_idle_fg
     };
     let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
     let size = Vec2::new(galley.size().x + 12.0, 21.0);
@@ -1294,14 +1398,14 @@ fn filter_pill(
     let bg = if active {
         active_bg
     } else if resp.hovered() {
-        Color32::from_rgb(226, 232, 240)
+        p.pill_idle_hover
     } else {
-        Color32::from_rgb(238, 242, 246)
+        p.pill_idle_bg
     };
     let stroke = if active {
         Stroke::NONE
     } else {
-        Stroke::new(1.0_f32, Color32::from_rgb(220, 226, 235))
+        Stroke::new(1.0_f32, p.pill_idle_border)
     };
     ui.painter()
         .rect(rect, CornerRadius::same(11), bg, stroke, egui::StrokeKind::Inside);

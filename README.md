@@ -106,7 +106,7 @@ Con [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado (`winget install
 .\installer\build-installer.ps1
 ```
 
-Genera `dist\AgentHub-Setup-0.1.0.exe` con el icono `assets\icon.ico` embebido en el instalador y en `agent-hub.exe`.
+Genera `dist\AgentHub-Setup-0.1.1.exe` con el icono `assets\icon.ico` embebido en el instalador y en `agent-hub.exe`.
 
 ## Estructura del proyecto
 

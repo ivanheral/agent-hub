@@ -21,7 +21,7 @@ if (-not $iscc) {
 Write-Host "[2/2] Generando instalador con $iscc..." -ForegroundColor Cyan
 & $iscc (Join-Path $PSScriptRoot 'agent-hub.iss')
 
-$output = Join-Path $repoRoot 'dist\AgentHub-Setup-0.1.0.exe'
+$output = Join-Path $repoRoot 'dist\AgentHub-Setup-0.1.1.exe'
 if (Test-Path $output) {
     $sizeMb = [Math]::Round((Get-Item $output).Length / 1MB, 2)
     Write-Host "Instalador generado: $output ($sizeMb MB)" -ForegroundColor Green
