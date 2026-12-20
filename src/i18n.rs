@@ -143,6 +143,20 @@ impl Strings {
         }
     }
 
+    pub fn action_failed(&self, action: &str, name: &str) -> String {
+        match self.lang {
+            Language::Es => format!("{action} de {name} finalizó con error · revisa la terminal."),
+            Language::En => format!("{action} for {name} exited with an error · check the terminal."),
+        }
+    }
+
+    pub fn pending_expired(&self, count: usize) -> String {
+        match self.lang {
+            Language::Es => format!("Se agotó la espera de {count} acción(es) en terminal. Pulsa refrescar si ya terminaron."),
+            Language::En => format!("Stopped waiting for {count} terminal action(s). Click refresh if they finished."),
+        }
+    }
+
     pub fn action_label(&self, key: ActionKey) -> &'static str {
         match key {
             ActionKey::Install => self.t("Instalar", "Install"),
@@ -175,19 +189,32 @@ impl Strings {
         }
     }
 
+    pub fn update_all(&self, n: usize) -> String {
+        match self.lang {
+            Language::Es => format!("Actualizar ({n})"),
+            Language::En => format!("Update all ({n})"),
+        }
+    }
+
+    pub fn tip_update_all(&self) -> &'static str {
+        match self.lang {
+            Language::Es => "Abrir terminal de actualización para todos los agentes desactualizados",
+            Language::En => "Open update terminals for all outdated agents",
+        }
+    }
+
+    pub fn updating_all_started(&self, n: usize) -> String {
+        match self.lang {
+            Language::Es => format!("Actualizando {n} agente(s) en terminales externas..."),
+            Language::En => format!("Updating {n} agent(s) in external terminals..."),
+        }
+    }
+
     pub fn category_all(&self) -> &'static str {
         match self.lang {
             Language::Es => "Todas",
             Language::En => "All",
         }
-    }
-
-    pub fn category_coding(&self) -> &'static str {
-        "Coding"
-    }
-
-    pub fn category_personal(&self) -> &'static str {
-        "Personal"
     }
 
     pub fn category_autonomous(&self) -> &'static str {
@@ -205,17 +232,57 @@ impl Strings {
         }
     }
 
+    pub fn sort_catalog(&self) -> &'static str {
+        self.t("Catálogo", "Catalog")
+    }
+
+    pub fn sort_installed(&self) -> &'static str {
+        self.t("Activos", "Active")
+    }
+
+    pub fn sort_outdated(&self) -> &'static str {
+        self.t("Updates", "Updates")
+    }
+
+    pub fn sort_name(&self) -> &'static str {
+        self.t("A-Z", "A-Z")
+    }
+
+    pub fn tip_sort(&self) -> &'static str {
+        self.t("Orden de los agentes", "Agent sort order")
+    }
+
+    pub fn layout_label(&self) -> &'static str {
+        self.t("Vista:", "View:")
+    }
+
+    pub fn layout_auto(&self) -> &'static str {
+        self.t("Auto", "Auto")
+    }
+
+    pub fn layout_one(&self) -> &'static str {
+        self.t("1 col", "1 col")
+    }
+
+    pub fn layout_two(&self) -> &'static str {
+        self.t("2 col", "2 col")
+    }
+
+    pub fn tip_layout(&self) -> &'static str {
+        self.t("Distribución en columnas", "Column layout")
+    }
+
     pub fn search_hint(&self) -> &'static str {
         match self.lang {
-            Language::Es => "Buscar...",
-            Language::En => "Search...",
+            Language::Es => "Buscar (Ctrl+F)...",
+            Language::En => "Search (Ctrl+F)...",
         }
     }
 
     pub fn tip_refresh(&self) -> &'static str {
         match self.lang {
-            Language::Es => "Recargar agents.json, redetectar y comprobar actualizaciones",
-            Language::En => "Reload agents.json, rescan, and check for updates",
+            Language::Es => "Recargar agents.json, redetectar y comprobar actualizaciones (F5)",
+            Language::En => "Reload agents.json, rescan, and check for updates (F5)",
         }
     }
 
@@ -244,6 +311,17 @@ impl Strings {
         match self.lang {
             Language::Es => "Sincroniza Pi, Hermes, OpenCode, Codex, Claude Code y Qwen al lanzar\nAdemás exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS",
             Language::En => "Syncs Pi, Hermes, OpenCode, Codex, Claude Code, and Qwen on launch\nAlso exports OLLAMA_CONTEXT_LENGTH, NUM_CTX, and AGENT_HUB_CONTEXT_TOKENS",
+        }
+    }
+
+    pub fn sync_ctx_label(&self) -> &'static str {
+        self.t("Sincronizar configs", "Sync configs")
+    }
+
+    pub fn tip_sync_ctx(&self) -> &'static str {
+        match self.lang {
+            Language::Es => "Actualizar automáticamente el contexto en los archivos de configuración de cada agente al lanzar (con copia .bak)",
+            Language::En => "Automatically update context in each agent's config file on launch (with .bak backup)",
         }
     }
 
@@ -285,8 +363,8 @@ impl Strings {
     #[cfg(windows)]
     pub fn launch_in(&self) -> &'static str {
         match self.lang {
-            Language::Es => "Lanzar en:",
-            Language::En => "Launch in:",
+            Language::Es => "Shell:",
+            Language::En => "Shell:",
         }
     }
 
@@ -369,6 +447,27 @@ impl Strings {
         }
     }
 
+    pub fn update_error(&self, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo comprobar actualización: {err}"),
+            Language::En => format!("Could not check for updates: {err}"),
+        }
+    }
+
+    pub fn self_update_available(&self, latest: &str) -> String {
+        match self.lang {
+            Language::Es => format!("Agent Hub v{latest}"),
+            Language::En => format!("Agent Hub v{latest}"),
+        }
+    }
+
+    pub fn tip_self_update(&self, latest: &str) -> String {
+        match self.lang {
+            Language::Es => format!("Nueva versión v{latest} disponible en GitHub Releases"),
+            Language::En => format!("New version v{latest} available on GitHub Releases"),
+        }
+    }
+
     pub fn tip_launch(&self, ctx_label: &str, cmd: &str, note: &str) -> String {
         match self.lang {
             Language::Es => format!("Lanzar ({ctx_label})\n{cmd}\n{note}"),
@@ -425,6 +524,17 @@ impl Strings {
         }
     }
 
+    pub fn tip_copy_cmd(&self) -> &'static str {
+        self.t("Copiar comando", "Copy command")
+    }
+
+    pub fn copied_cmd(&self, cmd: &str) -> String {
+        match self.lang {
+            Language::Es => format!("Copiado al portapapeles: {cmd}"),
+            Language::En => format!("Copied to clipboard: {cmd}"),
+        }
+    }
+
     pub fn confirm_uninstall_title(&self) -> &'static str {
         match self.lang {
             Language::Es => "Desinstalar agente",
@@ -437,6 +547,10 @@ impl Strings {
             Language::Es => format!("¿Quieres desinstalar {name}?"),
             Language::En => format!("Do you want to uninstall {name}?"),
         }
+    }
+
+    pub fn cancel(&self) -> &'static str {
+        self.t("Cancelar", "Cancel")
     }
 
     pub fn tip_extra_args(&self) -> &'static str {
@@ -453,6 +567,10 @@ impl Strings {
         }
     }
 
+    pub fn tip_reset_args(&self) -> &'static str {
+        self.t("Limpiar argumentos extra", "Clear extra arguments")
+    }
+
     pub fn tip_web(&self, url: &str) -> String {
         match self.lang {
             Language::Es => format!("Web · {url}"),
@@ -460,10 +578,24 @@ impl Strings {
         }
     }
 
-    pub fn synced_note(&self, formatted: &str, file: &str) -> String {
+    pub fn synced_note(&self, formatted: &str, file: &str, clamped: bool, backup: bool) -> String {
+        let mut extra = String::new();
+        if clamped {
+            extra.push_str(self.t(" · output ajustado", " · output clamped"));
+        }
+        if backup {
+            extra.push_str(self.t(" · .bak creado", " · .bak created"));
+        }
         match self.lang {
-            Language::Es => format!(" ({formatted} aplicado en {file})"),
-            Language::En => format!(" ({formatted} applied to {file})"),
+            Language::Es => format!(" ({formatted} aplicado en {file}{extra})"),
+            Language::En => format!(" ({formatted} applied to {file}{extra})"),
+        }
+    }
+
+    pub fn sync_skipped_warn(&self, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!(" · sync omitido ({err})"),
+            Language::En => format!(" · sync skipped ({err})"),
         }
     }
 
@@ -471,6 +603,84 @@ impl Strings {
         match self.lang {
             Language::Es => "Sin agentes que coincidan con el filtro.",
             Language::En => "No agents match the current filter.",
+        }
+    }
+
+    pub fn config_corrupt_warning(&self, path: &str, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("Config dañada en {path} (respaldada en .corrupt.bak): {err}"),
+            Language::En => format!("Corrupt config at {path} (backed up to .corrupt.bak): {err}"),
+        }
+    }
+
+    pub fn err_no_config_dir(&self) -> &'static str {
+        self.t(
+            "No se pudo determinar la carpeta de configuración.",
+            "Could not determine configuration directory.",
+        )
+    }
+
+    pub fn err_serialize_config(&self, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo serializar la configuración: {err}"),
+            Language::En => format!("Could not serialize configuration: {err}"),
+        }
+    }
+
+    pub fn err_save_config(&self, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo guardar {err}"),
+            Language::En => format!("Could not save {err}"),
+        }
+    }
+
+    pub fn err_read_file(&self, path: &str, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo leer {path}: {err}"),
+            Language::En => format!("Could not read {path}: {err}"),
+        }
+    }
+
+    pub fn err_write_file(&self, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo escribir {err}"),
+            Language::En => format!("Could not write {err}"),
+        }
+    }
+
+    pub fn err_invalid_json(&self, label: &str, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("JSON inválido en {label}: {err}"),
+            Language::En => format!("Invalid JSON in {label}: {err}"),
+        }
+    }
+
+    pub fn err_open(&self, target: &str, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo abrir {target}: {err}"),
+            Language::En => format!("Could not open {target}: {err}"),
+        }
+    }
+
+    pub fn err_spawn_terminal(&self, term: &str, err: &str) -> String {
+        match self.lang {
+            Language::Es => format!("No se pudo abrir {term}: {err}"),
+            Language::En => format!("Could not open {term}: {err}"),
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn err_no_linux_terminal(&self) -> &'static str {
+        self.t(
+            "No se encontró un emulador de terminal compatible en Linux.",
+            "No compatible Linux terminal emulator was found.",
+        )
+    }
+
+    pub fn banner_text(&self, action: &str, name: &str, context_tokens: u64) -> String {
+        match self.lang {
+            Language::Es => format!("[Agent Hub] {action} -> {name} (contexto: {context_tokens} tokens)"),
+            Language::En => format!("[Agent Hub] {action} -> {name} (context: {context_tokens} tokens)"),
         }
     }
 }

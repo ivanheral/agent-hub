@@ -19,6 +19,8 @@ pub enum Icon {
     Trash,
     Sun,
     Moon,
+    Copy,
+    Close,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, stroke_w: f32) {
@@ -178,6 +180,28 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             }
             pts.extend(inner_pts);
             painter.add(egui::Shape::line(pts, stroke));
+        }
+        Icon::Copy => {
+            let back = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.68, c.y - r * 0.72),
+                Pos2::new(c.x + r * 0.34, c.y + r * 0.34),
+            );
+            let front = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.28, c.y - r * 0.28),
+                Pos2::new(c.x + r * 0.72, c.y + r * 0.76),
+            );
+            painter.rect_stroke(back, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(front, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        }
+        Icon::Close => {
+            painter.line_segment(
+                [Pos2::new(c.x - r * 0.56, c.y - r * 0.56), Pos2::new(c.x + r * 0.56, c.y + r * 0.56)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + r * 0.56, c.y - r * 0.56), Pos2::new(c.x - r * 0.56, c.y + r * 0.56)],
+                stroke,
+            );
         }
     }
 }

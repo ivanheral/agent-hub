@@ -1,5 +1,7 @@
 use crate::catalog::AgentSpec;
 use crate::config::LaunchShell;
+use crate::i18n::{ActionKey, Language, Strings};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,12 +22,12 @@ pub enum AgentAction {
 }
 
 impl AgentAction {
-    pub fn label(self) -> &'static str {
+    pub fn key(self) -> ActionKey {
         match self {
-            Self::Install => "Instalar",
-            Self::Update => "Actualizar",
-            Self::Uninstall => "Desinstalar",
-            Self::Launch => "Lanzar",
+            Self::Install => ActionKey::Install,
+            Self::Update => ActionKey::Update,
+            Self::Uninstall => ActionKey::Uninstall,
+            Self::Launch => ActionKey::Launch,
         }
     }
 }
@@ -33,7 +35,7 @@ impl AgentAction {
 /// Resultado de lanzar una acción en una terminal externa.
 pub struct RunOutcome {
     pub message: String,
-    /// Archivo testigo que se crea al terminar Instalar/Actualizar para redetectar automáticamente.
+    /// Archivo testigo que se crea al terminar Instalar/Actualizar/Desinstalar.
     pub done_marker: Option<PathBuf>,
 }
 
@@ -45,7 +47,40 @@ fn new_done_marker(agent_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("agent-hub-done-{agent_id}-{nanos}.flag"))
 }
 
+/// Lee el archivo testigo y devuelve `Some(true)` si terminó con éxito (`0`),
+/// `Some(false)` si terminó con error, o `None` si aún no existe.
+pub fn read_done_marker(path: &Path) -> Option<bool> {
+    if !path.exists() {
+        return None;
+    }
+    let content = fs::read_to_string(path).unwrap_or_default();
+    let trimmed = content.trim();
+    let ok = trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("done");
+    Some(ok)
+}
+
+/// Devuelve la línea de comando exacta que se ejecutará para la acción indicada.
+pub fn preview_command(
+    spec: &AgentSpec,
+    action: AgentAction,
+    context_tokens: u64,
+    extra_args: &str,
+    detected_exe: Option<&Path>,
+    launch_shell: LaunchShell,
+) -> String {
+    let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
+    match action {
+        AgentAction::Install => spec.install_cmd().to_string(),
+        AgentAction::Update => resolve_update_command(spec, detected_exe),
+        AgentAction::Uninstall => resolve_uninstall_command(spec, detected_exe),
+        AgentAction::Launch => {
+            build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
+        }
+    }
+}
+
 /// Ejecuta la acción indicada abriendo una terminal visible del sistema operativo.
+#[allow(clippy::too_many_arguments)]
 pub fn run_action(
     spec: &AgentSpec,
     action: AgentAction,
@@ -54,24 +89,22 @@ pub fn run_action(
     working_dir: &str,
     detected_exe: Option<&Path>,
     launch_shell: LaunchShell,
+    lang: Language,
 ) -> Result<RunOutcome, String> {
+    let s = Strings::new(lang);
     let dir = resolve_working_dir(working_dir);
     let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
-    let command_line = match action {
-        AgentAction::Install => spec.install_cmd().to_string(),
-        AgentAction::Update => resolve_update_command(spec, detected_exe),
-        AgentAction::Uninstall => resolve_uninstall_command(spec, detected_exe),
-        AgentAction::Launch => {
-            build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
-        }
-    };
-
-    let banner = format!(
-        "[Agent Hub] {} -> {} (contexto: {} tokens)",
-        action.label(),
-        spec.name,
-        context_tokens
+    let command_line = preview_command(
+        spec,
+        action,
+        context_tokens,
+        extra_args,
+        detected_exe,
+        launch_shell,
     );
+
+    let action_label = s.action_label(action.key());
+    let banner = s.banner_text(action_label, &spec.name, context_tokens);
 
     let done_marker = matches!(
         action,
@@ -86,10 +119,11 @@ pub fn run_action(
         context_tokens,
         use_cmd,
         done_marker.as_deref(),
+        lang,
     )?;
 
     Ok(RunOutcome {
-        message: format!("{}: {}", action.label(), command_line),
+        message: format!("{action_label}: {command_line}"),
         done_marker,
     })
 }
@@ -104,7 +138,6 @@ fn is_npm_global_path(path: &Path) -> bool {
 }
 
 /// Elige el comando de actualización adecuado según cómo esté instalado el binario detectado.
-/// Evita instalar duplicados en npm cuando Claude Code o Pi usan su instalador nativo.
 fn resolve_update_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> String {
     if let Some(exe) = detected_exe {
         if !is_npm_global_path(exe) {
@@ -158,7 +191,6 @@ fn build_launch_command(
     use_cmd: bool,
 ) -> String {
     let base = if let Some(exe) = detected_exe {
-        // Conserva posibles subcomandos (p. ej. "goose session").
         let mut parts = spec.launch_cmd.split_whitespace();
         let _first = parts.next();
         let rest: Vec<&str> = parts.collect();
@@ -216,6 +248,24 @@ fn quote_for_shell(value: &str) -> String {
     }
 }
 
+/// Escapa metacaracteres de `cmd.exe` para mostrar texto literal de forma segura con `echo`.
+#[cfg(any(windows, test))]
+fn escape_cmd_echo(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '^' | '&' | '|' | '<' | '>' | '(' | ')' => {
+                out.push('^');
+                out.push(ch);
+            }
+            '%' => out.push_str("%%"),
+            '\r' | '\n' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 #[cfg(any(windows, test))]
 fn encode_powershell_command(script: &str) -> String {
     let mut bytes = Vec::with_capacity(script.len() * 2);
@@ -267,25 +317,29 @@ fn spawn_in_terminal(
     context_tokens: u64,
     use_cmd: bool,
     done_marker: Option<&Path>,
+    lang: Language,
 ) -> Result<(), String> {
+    let s = Strings::new(lang);
+
     if use_cmd {
+        let safe_banner = escape_cmd_echo(banner);
+        // No interpolamos `working_dir` en `cd /d`: lo fijamos mediante `current_dir` / `wt -d`.
         let cmd_script = format!(
-            "set AGENT_HUB_CONTEXT_TOKENS={context_tokens} & \
-             set OLLAMA_CONTEXT_LENGTH={context_tokens} & \
-             set NUM_CTX={context_tokens} & \
-             set CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} & \
-             cd /d \"{}\" & \
-             echo {banner} & \
-             echo. & \
-             {command_line}",
-            working_dir.replace('"', "")
+            "set \"AGENT_HUB_CONTEXT_TOKENS={context_tokens}\" && \
+             set \"OLLAMA_CONTEXT_LENGTH={context_tokens}\" && \
+             set \"NUM_CTX={context_tokens}\" && \
+             set \"CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens}\" && \
+             echo {safe_banner} && \
+             echo. && \
+             {command_line}"
         );
 
         if which::which("wt").is_ok() {
             Command::new("wt")
                 .args(["-d", working_dir, "cmd.exe", "/K", &cmd_script])
+                .current_dir(working_dir)
                 .spawn()
-                .map_err(|err| format!("No se pudo abrir Windows Terminal (cmd): {err}"))?;
+                .map_err(|err| s.err_spawn_terminal("Windows Terminal (cmd)", &err.to_string()))?;
             return Ok(());
         }
 
@@ -294,13 +348,11 @@ fn spawn_in_terminal(
             .current_dir(working_dir)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
-            .map_err(|err| format!("No se pudo abrir cmd.exe: {err}"))?;
+            .map_err(|err| s.err_spawn_terminal("cmd.exe", &err.to_string()))?;
         return Ok(());
     }
 
     let shell = preferred_powershell();
-    // Si caemos a Windows PowerShell 5.1 tras heredarse PSModulePath de PowerShell 7,
-    // cmdlets integrados como `Get-FileHash` pueden no encontrarse sin cargar el módulo.
     let module_bootstrap = if shell == "powershell.exe" {
         "if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { $env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue }\n"
     } else {
@@ -309,7 +361,18 @@ fn spawn_in_terminal(
 
     let body = if let Some(marker) = done_marker {
         format!(
-            "try {{\n{command_line}\n}} finally {{\nSet-Content -LiteralPath {} -Value 'done' -ErrorAction SilentlyContinue\n}}",
+            "$global:LASTEXITCODE = 0\n\
+             $__hubExit = 0\n\
+             try {{\n\
+             {command_line}\n\
+             if (-not $?) {{ $__hubExit = 1 }}\n\
+             if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) {{ $__hubExit = $LASTEXITCODE }}\n\
+             }} catch {{\n\
+             $__hubExit = 1\n\
+             Write-Host $_ -ForegroundColor Red\n\
+             }} finally {{\n\
+             Set-Content -LiteralPath {} -Value \"$__hubExit\" -ErrorAction SilentlyContinue\n\
+             }}",
             quote_for_shell(&marker.to_string_lossy())
         )
     } else {
@@ -330,8 +393,6 @@ fn spawn_in_terminal(
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
-    // `-EncodedCommand` evita que Windows Terminal (`wt.exe`) interprete `;` o comillas
-    // del comando como separadores de pestañas/paneles.
     let encoded = encode_powershell_command(&script);
 
     if which::which("wt").is_ok() {
@@ -349,7 +410,7 @@ fn spawn_in_terminal(
                 &encoded,
             ])
             .spawn()
-            .map_err(|err| format!("No se pudo abrir Windows Terminal: {err}"))?;
+            .map_err(|err| s.err_spawn_terminal("Windows Terminal", &err.to_string()))?;
         return Ok(());
     }
 
@@ -366,7 +427,7 @@ fn spawn_in_terminal(
         .current_dir(working_dir)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
-        .map_err(|err| format!("No se pudo abrir {shell}: {err}"))?;
+        .map_err(|err| s.err_spawn_terminal(shell, &err.to_string()))?;
 
     Ok(())
 }
@@ -379,9 +440,16 @@ fn spawn_in_terminal(
     context_tokens: u64,
     _use_cmd: bool,
     done_marker: Option<&Path>,
+    lang: Language,
 ) -> Result<(), String> {
+    let s = Strings::new(lang);
     let marker_suffix = done_marker
-        .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
+        .map(|m| {
+            format!(
+                "; rc=$?; printf '%s' \"$rc\" > {}",
+                quote_for_shell(&m.to_string_lossy())
+            )
+        })
         .unwrap_or_default();
     let inner = format!(
         "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}",
@@ -395,7 +463,7 @@ fn spawn_in_terminal(
         .args(["-e", "tell application \"Terminal\" to activate"])
         .args(["-e", &apple_script])
         .spawn()
-        .map_err(|err| format!("No se pudo abrir Terminal.app: {err}"))?;
+        .map_err(|err| s.err_spawn_terminal("Terminal.app", &err.to_string()))?;
 
     Ok(())
 }
@@ -408,12 +476,19 @@ fn spawn_in_terminal(
     context_tokens: u64,
     _use_cmd: bool,
     done_marker: Option<&Path>,
+    lang: Language,
 ) -> Result<(), String> {
+    let s = Strings::new(lang);
     let marker_suffix = done_marker
-        .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
+        .map(|m| {
+            format!(
+                "; rc=$?; printf '%s' \"$rc\" > {}",
+                quote_for_shell(&m.to_string_lossy())
+            )
+        })
         .unwrap_or_default();
     let inner = format!(
-        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}; echo ''; read -r -p 'Pulsa Enter para cerrar...'",
+        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}; echo ''; read -r -p 'Press Enter to close...'",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
@@ -437,12 +512,29 @@ fn spawn_in_terminal(
         }
     }
 
-    Err("No se encontró un emulador de terminal compatible en Linux.".to_string())
+    Err(s.err_no_linux_terminal().to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escapes_cmd_echo_metacharacters() {
+        assert_eq!(escape_cmd_echo("a & b (c) | 100%"), "a ^& b ^(c^) ^| 100%%");
+    }
+
+    #[test]
+    fn read_done_marker_distinguishes_success_and_error() {
+        let ok_path = std::env::temp_dir().join("agent-hub-test-marker-ok.flag");
+        let err_path = std::env::temp_dir().join("agent-hub-test-marker-err.flag");
+        fs::write(&ok_path, "0").unwrap();
+        fs::write(&err_path, "1").unwrap();
+        assert_eq!(read_done_marker(&ok_path), Some(true));
+        assert_eq!(read_done_marker(&err_path), Some(false));
+        let _ = fs::remove_file(&ok_path);
+        let _ = fs::remove_file(&err_path);
+    }
 
     #[test]
     fn encodes_powershell_command_without_shell_metachars() {
@@ -451,7 +543,6 @@ mod tests {
         assert!(!encoded.contains(';'));
         assert!(!encoded.contains(' '));
         assert!(!encoded.contains('"'));
-        // UTF-16LE base64 de "A" ([0x41, 0x00]) es "QQA="
         assert_eq!(encode_powershell_command("A"), "QQA=");
     }
 

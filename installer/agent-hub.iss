@@ -1,5 +1,7 @@
 #define MyAppName "Agent Hub"
-#define MyAppVersion "0.1.1"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.2.0"
+#endif
 #define MyAppPublisher "Agent Hub"
 #define MyAppExeName "agent-hub.exe"
 

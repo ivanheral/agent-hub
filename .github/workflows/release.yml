@@ -82,9 +82,11 @@ jobs:
           Copy-Item "target\${{ matrix.target }}\release\agent-hub.exe" "dist\agent-hub-windows-x64.exe"
           New-Item -ItemType Directory -Force -Path "target\release" | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\agent-hub.exe" "target\release\agent-hub.exe" -Force
+          $cargoToml = Get-Content Cargo.toml -Raw
+          if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { throw 'Version not found in Cargo.toml' }
           choco install innosetup -y --no-progress
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          & $iscc installer\agent-hub.iss
+          & $iscc "/DMyAppVersion=$ver" installer\agent-hub.iss
 
       - name: Empaquetar Linux / macOS
         if: runner.os != 'Windows'

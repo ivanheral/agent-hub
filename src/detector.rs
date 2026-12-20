@@ -1,6 +1,8 @@
 use crate::catalog::AgentSpec;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -8,6 +10,9 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Límite de bytes leídos de stdout/stderr al consultar `--version`.
+const MAX_VERSION_OUTPUT_BYTES: u64 = 16 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct AgentStatus {
@@ -28,28 +33,49 @@ fn extra_search_dirs() -> Vec<PathBuf> {
         dirs_list.push(home.join(".cargo").join("bin"));
         dirs_list.push(home.join(".opencode").join("bin"));
         dirs_list.push(home.join(".bun").join("bin"));
+        dirs_list.push(home.join(".volta").join("bin"));
         dirs_list.push(home.join("go").join("bin"));
+        #[cfg(windows)]
+        {
+            dirs_list.push(home.join("scoop").join("shims"));
+        }
     }
 
     #[cfg(windows)]
     {
+        if let Ok(userprofile) = std::env::var("USERPROFILE") {
+            let up = PathBuf::from(userprofile);
+            dirs_list.push(up.join(".local").join("bin"));
+            dirs_list.push(up.join("scoop").join("shims"));
+            dirs_list.push(up.join(".volta").join("bin"));
+        }
         if let Ok(appdata) = std::env::var("APPDATA") {
-            dirs_list.push(PathBuf::from(appdata).join("npm"));
+            let ap = PathBuf::from(appdata);
+            dirs_list.push(ap.join("npm"));
+            dirs_list.push(ap.join("fnm").join("aliases").join("default"));
         }
         if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-            dirs_list.push(PathBuf::from(&local_appdata).join("hermes").join("bin"));
-            dirs_list.push(
-                PathBuf::from(&local_appdata)
-                    .join("agent-hub")
-                    .join("bin"),
-            );
-            dirs_list.push(
-                PathBuf::from(&local_appdata)
-                    .join("Microsoft")
-                    .join("WinGet")
-                    .join("Links"),
-            );
-            dirs_list.push(PathBuf::from(local_appdata).join("Programs"));
+            let la = PathBuf::from(local_appdata);
+            dirs_list.push(la.join("pnpm"));
+            dirs_list.push(la.join("hermes").join("bin"));
+            dirs_list.push(la.join("agent-hub").join("bin"));
+            dirs_list.push(la.join("Microsoft").join("WinGet").join("Links"));
+            dirs_list.push(la.join("Programs"));
+        }
+        if let Ok(nvm_symlink) = std::env::var("NVM_SYMLINK") {
+            if !nvm_symlink.trim().is_empty() {
+                dirs_list.push(PathBuf::from(nvm_symlink));
+            }
+        }
+        if let Ok(fnm_dir) = std::env::var("FNM_DIR") {
+            if !fnm_dir.trim().is_empty() {
+                dirs_list.push(PathBuf::from(fnm_dir).join("aliases").join("default"));
+            }
+        }
+        if let Ok(scoop_dir) = std::env::var("SCOOP") {
+            if !scoop_dir.trim().is_empty() {
+                dirs_list.push(PathBuf::from(scoop_dir).join("shims"));
+            }
         }
     }
 
@@ -57,12 +83,24 @@ fn extra_search_dirs() -> Vec<PathBuf> {
     {
         dirs_list.push(PathBuf::from("/opt/homebrew/bin"));
         dirs_list.push(PathBuf::from("/usr/local/bin"));
+        if let Some(home) = dirs::home_dir() {
+            dirs_list.push(home.join(".local").join("share").join("pnpm"));
+            dirs_list.push(home.join(".local").join("share").join("fnm").join("aliases").join("default").join("bin"));
+            dirs_list.push(home.join(".nvm").join("current").join("bin"));
+        }
     }
 
-    dirs_list
+    // Deduplica preservando el orden de prioridad.
+    let mut unique = Vec::with_capacity(dirs_list.len());
+    for dir in dirs_list {
+        if !unique.contains(&dir) {
+            unique.push(dir);
+        }
+    }
+    unique
 }
 
-fn find_executable(bin: &str) -> Option<PathBuf> {
+fn find_executable(bin: &str, search_dirs: &[PathBuf]) -> Option<PathBuf> {
     if let Ok(found) = which::which(bin) {
         return Some(found);
     }
@@ -79,7 +117,7 @@ fn find_executable(bin: &str) -> Option<PathBuf> {
         vec![bin.to_string()]
     };
 
-    for dir in extra_search_dirs() {
+    for dir in search_dirs {
         if !dir.is_dir() {
             continue;
         }
@@ -94,23 +132,31 @@ fn find_executable(bin: &str) -> Option<PathBuf> {
     None
 }
 
+fn read_pipe_bounded<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let Some(reader) = pipe else {
+            return String::new();
+        };
+        let mut buf = Vec::new();
+        let _ = reader.take(MAX_VERSION_OUTPUT_BYTES).read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    })
+}
+
 fn probe_version(exe: &Path, args: &[String]) -> Option<String> {
-    let mut cmd = if cfg!(windows)
-        && matches!(
-            exe.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()),
-            Some(ext) if ext == "cmd" || ext == "bat"
-        ) {
+    let ext = exe
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
+    let mut cmd = if cfg!(windows) && matches!(ext.as_deref(), Some("cmd" | "bat")) {
         let mut c = Command::new("cmd");
         c.arg("/C").arg(exe);
         for arg in args {
             c.arg(arg);
         }
         c
-    } else if cfg!(windows)
-        && matches!(
-            exe.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()),
-            Some(ext) if ext == "ps1"
-        ) {
+    } else if cfg!(windows) && matches!(ext.as_deref(), Some("ps1")) {
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
         c.arg(exe);
@@ -134,58 +180,101 @@ fn probe_version(exe: &Path, args: &[String]) -> Option<String> {
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     let mut child = cmd.spawn().ok()?;
-    let deadline = Instant::now() + Duration::from_millis(2500);
+    // Drena stdout y stderr en hilos separados para evitar deadlocks si la salida supera el buffer del pipe.
+    let stdout_handle = read_pipe_bounded(child.stdout.take());
+    let stderr_handle = read_pipe_bounded(child.stderr.take());
 
-    loop {
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    let timed_out = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => break false,
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return None;
+                    break true;
                 }
-                std::thread::sleep(Duration::from_millis(40));
+                thread::sleep(Duration::from_millis(30));
             }
-            Err(_) => return None,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break true;
+            }
         }
+    };
+
+    if timed_out {
+        return None;
     }
 
-    let output = child.wait_with_output().ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
     let text = if !stdout.trim().is_empty() {
         stdout
     } else {
         stderr
     };
 
-    let first_line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
-
+    let first_line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let clipped: String = first_line.chars().take(64).collect();
     Some(clipped)
 }
 
-/// Detecta todos los agentes del catálogo en paralelo ligero (sin bloquear la UI
-/// cuando se invoca desde un hilo secundario).
+/// Detecta todos los agentes del catálogo en paralelo usando `std::thread::scope`.
 pub fn scan_catalog(catalog: &[AgentSpec]) -> Vec<AgentStatus> {
-    catalog
-        .iter()
-        .map(|spec| {
-            let executable = spec.binaries.iter().find_map(|bin| find_executable(bin));
-            let installed = executable.is_some();
-            let version = executable
-                .as_ref()
-                .and_then(|exe| probe_version(exe, &spec.version_args));
-            AgentStatus {
-                id: spec.id.clone(),
-                installed,
-                executable,
-                version,
-            }
-        })
-        .collect()
+    if catalog.is_empty() {
+        return Vec::new();
+    }
+
+    let search_dirs = extra_search_dirs();
+
+    thread::scope(|scope| {
+        let handles: Vec<_> = catalog
+            .iter()
+            .map(|spec| {
+                let dirs_ref = &search_dirs;
+                scope.spawn(move || {
+                    let executable = spec
+                        .binaries
+                        .iter()
+                        .find_map(|bin| find_executable(bin, dirs_ref));
+                    let installed = executable.is_some();
+                    let version = executable
+                        .as_ref()
+                        .and_then(|exe| probe_version(exe, &spec.version_args));
+                    AgentStatus {
+                        id: spec.id.clone(),
+                        installed,
+                        executable,
+                        version,
+                    }
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_search_dirs_are_unique() {
+        let dirs = extra_search_dirs();
+        let mut seen = std::collections::HashSet::new();
+        for dir in &dirs {
+            assert!(seen.insert(dir.clone()), "Directorio duplicado: {}", dir.display());
+        }
+    }
+
+    #[test]
+    fn scan_catalog_handles_empty_input() {
+        assert!(scan_catalog(&[]).is_empty());
+    }
 }

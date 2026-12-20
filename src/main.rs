@@ -12,6 +12,7 @@ mod ui_icons;
 mod updater;
 
 use app::AgentHubApp;
+use config::AppConfig;
 use eframe::egui;
 
 fn load_app_icon() -> Option<egui::IconData> {
@@ -26,9 +27,15 @@ fn load_app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    let (cfg, cfg_warn) = AppConfig::load();
+    let initial_size = cfg
+        .window_size
+        .map(|[w, h]| [w.max(780.0).min(2400.0), h.max(440.0).min(1600.0)])
+        .unwrap_or([960.0, 780.0]);
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Agent Hub")
-        .with_inner_size([920.0, 780.0])
+        .with_inner_size(initial_size)
         .with_min_inner_size([780.0, 440.0]);
 
     if let Some(icon) = load_app_icon() {
@@ -43,6 +50,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Agent Hub",
         options,
-        Box::new(|cc| Ok(Box::new(AgentHubApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(AgentHubApp::new(cc, cfg, cfg_warn)))),
     )
 }

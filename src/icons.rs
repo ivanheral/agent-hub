@@ -1,5 +1,8 @@
+use crate::config::AppConfig;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Devuelve los bytes PNG embebidos para cada agente del catálogo integrado.
 fn logo_bytes(id: &str) -> Option<&'static [u8]> {
@@ -25,26 +28,73 @@ fn logo_bytes(id: &str) -> Option<&'static [u8]> {
     }
 }
 
-/// Caché de texturas de logotipos cargadas en GPU.
+fn resolve_custom_icon_path(raw: &str) -> PathBuf {
+    let candidate = Path::new(raw);
+    if candidate.is_absolute() {
+        return candidate.to_path_buf();
+    }
+    AppConfig::config_dir()
+        .map(|d| d.join(candidate))
+        .unwrap_or_else(|| candidate.to_path_buf())
+}
+
+/// Caché de texturas de logotipos cargadas en GPU (embebidos y personalizados desde `agents.json`).
 #[derive(Default)]
 pub struct LogoCache {
     textures: HashMap<String, TextureHandle>,
+    missing: HashSet<String>,
 }
 
 impl LogoCache {
-    pub fn get(&mut self, ctx: &egui::Context, id: &str) -> Option<&TextureHandle> {
-        if !self.textures.contains_key(id) {
-            let bytes = logo_bytes(id)?;
-            let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-            let size = [image.width() as usize, image.height() as usize];
-            let color_image = ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    pub fn clear(&mut self) {
+        self.textures.clear();
+        self.missing.clear();
+    }
+
+    pub fn get(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+        custom_icon: Option<&str>,
+    ) -> Option<&TextureHandle> {
+        let key = if let Some(path) = custom_icon.filter(|s| !s.trim().is_empty()) {
+            format!("{id}::{path}")
+        } else {
+            id.to_string()
+        };
+
+        if self.missing.contains(&key) {
+            return None;
+        }
+
+        if !self.textures.contains_key(&key) {
+            let bytes = if let Some(raw_path) = custom_icon.filter(|s| !s.trim().is_empty()) {
+                let path = resolve_custom_icon_path(raw_path);
+                fs::read(path).ok().or_else(|| logo_bytes(id).map(|b| b.to_vec()))
+            } else {
+                logo_bytes(id).map(|b| b.to_vec())
+            };
+
+            let Some(bytes) = bytes else {
+                self.missing.insert(key);
+                return None;
+            };
+
+            let Ok(img) = image::load_from_memory(&bytes) else {
+                self.missing.insert(key);
+                return None;
+            };
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             let texture = ctx.load_texture(
-                format!("logo_{id}"),
+                format!("logo_{key}"),
                 color_image,
                 TextureOptions::LINEAR,
             );
-            self.textures.insert(id.to_string(), texture);
+            self.textures.insert(key.clone(), texture);
         }
-        self.textures.get(id)
+
+        self.textures.get(&key)
     }
 }
