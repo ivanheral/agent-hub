@@ -3,6 +3,7 @@
 mod app;
 mod catalog;
 mod config;
+mod context_sync;
 mod detector;
 mod icons;
 mod runner;

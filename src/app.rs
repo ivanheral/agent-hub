@@ -2,6 +2,7 @@ use crate::catalog::{
     AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
 use crate::config::{AppConfig, LaunchShell};
+use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::icons::LogoCache;
 use crate::runner::{AgentAction, run_action};
@@ -362,6 +363,20 @@ impl AgentHubApp {
             .get(&spec.id)
             .and_then(|s| s.executable.as_deref());
 
+        let mut synced_note = String::new();
+        if action == AgentAction::Launch {
+            match sync_agent_context(&spec.id, context_tokens) {
+                Ok(Some(file)) => {
+                    synced_note = format!(" ({} sincronizado en {file})", format_tokens(context_tokens));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.feedback = Some((err, true));
+                    return;
+                }
+            }
+        }
+
         match run_action(
             spec,
             action,
@@ -379,7 +394,7 @@ impl AgentHubApp {
                         marker,
                     });
                 }
-                self.feedback = Some((outcome.message, false));
+                self.feedback = Some((format!("{}{synced_note}", outcome.message), false));
             }
             Err(err) => self.feedback = Some((err, true)),
         }

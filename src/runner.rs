@@ -217,6 +217,7 @@ fn spawn_in_terminal(
             "set AGENT_HUB_CONTEXT_TOKENS={context_tokens} & \
              set OLLAMA_CONTEXT_LENGTH={context_tokens} & \
              set NUM_CTX={context_tokens} & \
+             set CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} & \
              cd /d \"{}\" & \
              echo {banner} & \
              echo. & \
@@ -264,6 +265,7 @@ fn spawn_in_terminal(
          $env:AGENT_HUB_CONTEXT_TOKENS = '{context_tokens}'\n\
          $env:OLLAMA_CONTEXT_LENGTH = '{context_tokens}'\n\
          $env:NUM_CTX = '{context_tokens}'\n\
+         $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = '{context_tokens}'\n\
          Set-Location -LiteralPath {}\n\
          Write-Host {} -ForegroundColor Cyan\n\
          Write-Host 'OLLAMA_CONTEXT_LENGTH={context_tokens} | AGENT_HUB_CONTEXT_TOKENS={context_tokens}' -ForegroundColor DarkGray\n\
@@ -326,7 +328,7 @@ fn spawn_in_terminal(
         .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
         .unwrap_or_default();
     let inner = format!(
-        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}",
+        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );
@@ -355,7 +357,7 @@ fn spawn_in_terminal(
         .map(|m| format!("; touch {}", quote_for_shell(&m.to_string_lossy())))
         .unwrap_or_default();
     let inner = format!(
-        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}; echo ''; read -r -p 'Pulsa Enter para cerrar...'",
+        "cd {} && export AGENT_HUB_CONTEXT_TOKENS={context_tokens} OLLAMA_CONTEXT_LENGTH={context_tokens} NUM_CTX={context_tokens} CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens} && printf '%s\\n\\n' {} && ({command_line}){marker_suffix}; echo ''; read -r -p 'Pulsa Enter para cerrar...'",
         quote_for_shell(working_dir),
         quote_for_shell(banner),
     );

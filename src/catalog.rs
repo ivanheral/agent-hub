@@ -253,7 +253,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
             "npm uninstall -g @earendil-works/pi-coding-agent",
             "pi",
-            "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
+            "Sincroniza ~/.pi/agent/models.json (contextWindow) al lanzar.",
         ),
         spec(
             "hermes",
@@ -271,7 +271,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "curl -fsSL https://hermesagent.com/install.sh | bash",
             "if command -v hermes >/dev/null 2>&1; then hermes uninstall || rm -rf \"$HOME/.hermes\"; else rm -rf \"$HOME/.hermes/bin\" \"$HOME/.local/bin/hermes\"; fi",
             "hermes",
-            "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
+            "Sincroniza ~/.hermes/config.yaml (context_length y threshold_tokens al 75%) al lanzar.",
         ),
         spec(
             "opencode",
@@ -289,7 +289,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "curl -fsSL https://opencode.ai/v2/install | bash",
             "npm uninstall -g @opencode/cli 2>/dev/null || true; rm -rf \"$HOME/.opencode/bin\" \"$HOME/.local/bin/opencode\"",
             "opencode",
-            "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
+            "Sincroniza ~/.config/opencode/opencode.json (limit.context) al lanzar.",
         ),
         spec(
             "aider",
@@ -361,7 +361,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "npm install -g @openai/codex@latest",
             "npm uninstall -g @openai/codex",
             "codex",
-            "Exporta AGENT_HUB_CONTEXT_TOKENS (y OLLAMA_CONTEXT_LENGTH para proveedores locales).",
+            "Sincroniza ~/.codex/config.toml (model_context_window y compact al 75%) al lanzar.",
         ),
         spec(
             "gemini",
@@ -397,7 +397,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "npm install -g @anthropic-ai/claude-code@latest",
             "npm uninstall -g @anthropic-ai/claude-code",
             "claude",
-            "Exporta AGENT_HUB_CONTEXT_TOKENS al iniciar la sesión.",
+            "Sincroniza ~/.claude/settings.json y exporta CLAUDE_CODE_MAX_CONTEXT_TOKENS al lanzar.",
         ),
         spec(
             "qwen",
@@ -415,7 +415,7 @@ pub fn builtin_catalog() -> Vec<AgentSpec> {
             "npm install -g @qwen-code/qwen-code@latest",
             "npm uninstall -g @qwen-code/qwen-code",
             "qwen",
-            "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.",
+            "Sincroniza ~/.qwen/settings.json (generationConfig.contextWindowSize) al lanzar.",
         ),
         spec(
             "vibe",
