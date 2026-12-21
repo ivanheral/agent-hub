@@ -1,6 +1,6 @@
 [package]
 name = "agent-hub"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Lanzador multiplataforma en Rust para detectar, instalar, actualizar y lanzar agentes de IA en local con control de ventana de contexto."
 license = "MIT"

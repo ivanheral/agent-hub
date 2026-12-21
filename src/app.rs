@@ -1,12 +1,15 @@
 use crate::catalog::{
     AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
-use crate::config::{AppConfig, CategoryFilter, LaunchShell, LayoutMode, SortMode, StatusFilter, Theme};
+use crate::config::{
+    AppConfig, CategoryFilter, LaunchShell, LayoutMode, SortMode, StatusFilter, Theme,
+};
 use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::i18n::{Language, Strings};
 use crate::icons::LogoCache;
 use crate::runner::{AgentAction, preview_command, read_done_marker, run_action};
+use crate::theme::Palette;
 use crate::ui_icons::{self, Icon};
 use crate::updater::{UpdateState, check_self_update, check_update};
 use eframe::egui::{
@@ -23,163 +26,6 @@ use std::time::{Duration, Instant};
 const PENDING_ACTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const TWO_COL_MIN_WIDTH: f32 = 980.0;
 const SELF_RELEASES_URL: &str = "https://github.com/ivanheral/agent-hub/releases/latest";
-
-#[derive(Clone, Copy)]
-struct Palette {
-    canvas: Color32,
-    top_bg: Color32,
-    bottom_bg: Color32,
-    card_bg: Color32,
-    card_border: Color32,
-    card_installed_bg: Color32,
-    card_installed_border: Color32,
-    card_outdated_bg: Color32,
-    card_outdated_border: Color32,
-    bar_border: Color32,
-    text_primary: Color32,
-    text_secondary: Color32,
-    text_muted: Color32,
-    surface_subtle: Color32,
-    surface_subtle_border: Color32,
-    surface_hover: Color32,
-    ctx_bg: Color32,
-    ctx_border: Color32,
-    ctx_label: Color32,
-    ctx_value: Color32,
-    disabled_bg: Color32,
-    disabled_fg: Color32,
-    disabled_border: Color32,
-    update_idle_bg: Color32,
-    update_idle_fg: Color32,
-    update_idle_border: Color32,
-    outdated_pill_bg: Color32,
-    outdated_pill_border: Color32,
-    outdated_pill_fg: Color32,
-    icon_fg: Color32,
-    icon_active_bg: Color32,
-    logo_bg: Color32,
-    logo_border: Color32,
-    pill_idle_bg: Color32,
-    pill_idle_fg: Color32,
-    pill_idle_hover: Color32,
-    pill_idle_border: Color32,
-    active_neutral_bg: Color32,
-    active_neutral_fg: Color32,
-    // Colores semánticos centralizados
-    accent_blue: Color32,
-    accent_green: Color32,
-    accent_green_dot: Color32,
-    accent_orange: Color32,
-    accent_red: Color32,
-    dot_missing: Color32,
-    filter_missing_bg: Color32,
-    modal_backdrop: Color32,
-}
-
-impl Palette {
-    fn for_theme(theme: Theme) -> Self {
-        match theme {
-            Theme::Light => Self {
-                canvas: Color32::from_rgb(236, 239, 244),
-                top_bg: Color32::from_rgb(248, 250, 252),
-                bottom_bg: Color32::from_rgb(229, 233, 240),
-                card_bg: Color32::WHITE,
-                card_border: Color32::from_rgb(218, 224, 233),
-                card_installed_bg: Color32::from_rgb(242, 253, 246),
-                card_installed_border: Color32::from_rgb(134, 239, 172),
-                card_outdated_bg: Color32::from_rgb(255, 251, 235),
-                card_outdated_border: Color32::from_rgb(245, 158, 11),
-                bar_border: Color32::from_rgb(218, 224, 233),
-                text_primary: Color32::from_rgb(15, 23, 42),
-                text_secondary: Color32::from_rgb(100, 116, 139),
-                text_muted: Color32::from_rgb(120, 132, 150),
-                surface_subtle: Color32::from_rgb(241, 245, 249),
-                surface_subtle_border: Color32::from_rgb(220, 226, 235),
-                surface_hover: Color32::from_rgb(226, 232, 240),
-                ctx_bg: Color32::from_rgb(239, 246, 255),
-                ctx_border: Color32::from_rgb(191, 219, 254),
-                ctx_label: Color32::from_rgb(30, 64, 175),
-                ctx_value: Color32::from_rgb(37, 99, 235),
-                disabled_bg: Color32::from_rgb(241, 245, 249),
-                disabled_fg: Color32::from_rgb(168, 178, 192),
-                disabled_border: Color32::from_rgb(226, 232, 240),
-                update_idle_bg: Color32::from_rgb(229, 234, 241),
-                update_idle_fg: Color32::from_rgb(71, 85, 105),
-                update_idle_border: Color32::from_rgb(208, 216, 228),
-                outdated_pill_bg: Color32::from_rgb(254, 243, 199),
-                outdated_pill_border: Color32::from_rgb(251, 191, 36),
-                outdated_pill_fg: Color32::from_rgb(180, 83, 9),
-                icon_fg: Color32::from_rgb(90, 104, 124),
-                icon_active_bg: Color32::from_rgb(219, 234, 254),
-                logo_bg: Color32::from_rgb(248, 250, 252),
-                logo_border: Color32::from_rgb(226, 232, 240),
-                pill_idle_bg: Color32::from_rgb(238, 242, 246),
-                pill_idle_fg: Color32::from_rgb(71, 85, 105),
-                pill_idle_hover: Color32::from_rgb(226, 232, 240),
-                pill_idle_border: Color32::from_rgb(220, 226, 235),
-                active_neutral_bg: Color32::from_rgb(15, 23, 42),
-                active_neutral_fg: Color32::WHITE,
-                accent_blue: Color32::from_rgb(37, 99, 235),
-                accent_green: Color32::from_rgb(22, 163, 74),
-                accent_green_dot: Color32::from_rgb(34, 197, 94),
-                accent_orange: Color32::from_rgb(234, 88, 12),
-                accent_red: Color32::from_rgb(239, 68, 68),
-                dot_missing: Color32::from_rgb(120, 134, 154),
-                filter_missing_bg: Color32::from_rgb(71, 85, 105),
-                modal_backdrop: Color32::from_rgba_unmultiplied(15, 23, 42, 95),
-            },
-            Theme::Dark => Self {
-                canvas: Color32::from_rgb(15, 18, 25),
-                top_bg: Color32::from_rgb(20, 25, 35),
-                bottom_bg: Color32::from_rgb(12, 15, 22),
-                card_bg: Color32::from_rgb(24, 30, 42),
-                card_border: Color32::from_rgb(38, 47, 64),
-                card_installed_bg: Color32::from_rgb(18, 34, 28),
-                card_installed_border: Color32::from_rgb(34, 110, 76),
-                card_outdated_bg: Color32::from_rgb(41, 30, 15),
-                card_outdated_border: Color32::from_rgb(217, 119, 6),
-                bar_border: Color32::from_rgb(34, 42, 57),
-                text_primary: Color32::from_rgb(241, 245, 249),
-                text_secondary: Color32::from_rgb(148, 163, 184),
-                text_muted: Color32::from_rgb(100, 116, 139),
-                surface_subtle: Color32::from_rgb(30, 38, 52),
-                surface_subtle_border: Color32::from_rgb(46, 57, 76),
-                surface_hover: Color32::from_rgb(42, 52, 70),
-                ctx_bg: Color32::from_rgb(26, 39, 64),
-                ctx_border: Color32::from_rgb(45, 72, 118),
-                ctx_label: Color32::from_rgb(147, 197, 253),
-                ctx_value: Color32::from_rgb(96, 165, 250),
-                disabled_bg: Color32::from_rgb(30, 36, 48),
-                disabled_fg: Color32::from_rgb(82, 94, 112),
-                disabled_border: Color32::from_rgb(42, 51, 66),
-                update_idle_bg: Color32::from_rgb(38, 46, 62),
-                update_idle_fg: Color32::from_rgb(186, 200, 220),
-                update_idle_border: Color32::from_rgb(56, 68, 90),
-                outdated_pill_bg: Color32::from_rgb(69, 42, 12),
-                outdated_pill_border: Color32::from_rgb(217, 119, 6),
-                outdated_pill_fg: Color32::from_rgb(252, 211, 77),
-                icon_fg: Color32::from_rgb(148, 163, 184),
-                icon_active_bg: Color32::from_rgb(30, 58, 102),
-                logo_bg: Color32::from_rgb(240, 243, 248),
-                logo_border: Color32::from_rgb(52, 62, 82),
-                pill_idle_bg: Color32::from_rgb(28, 35, 48),
-                pill_idle_fg: Color32::from_rgb(176, 190, 210),
-                pill_idle_hover: Color32::from_rgb(42, 52, 70),
-                pill_idle_border: Color32::from_rgb(46, 57, 76),
-                active_neutral_bg: Color32::from_rgb(241, 245, 249),
-                active_neutral_fg: Color32::from_rgb(15, 23, 42),
-                accent_blue: Color32::from_rgb(37, 99, 235),
-                accent_green: Color32::from_rgb(22, 163, 74),
-                accent_green_dot: Color32::from_rgb(34, 197, 94),
-                accent_orange: Color32::from_rgb(234, 88, 12),
-                accent_red: Color32::from_rgb(239, 68, 68),
-                dot_missing: Color32::from_rgb(120, 134, 154),
-                filter_missing_bg: Color32::from_rgb(71, 85, 105),
-                modal_backdrop: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
-            },
-        }
-    }
-}
 
 fn category_filter_label(cat: CategoryFilter, s: &Strings) -> &'static str {
     match cat {
@@ -242,7 +88,11 @@ pub struct AgentHubApp {
 }
 
 impl AgentHubApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>, config: AppConfig, config_warn: Option<String>) -> Self {
+    pub fn new(
+        _cc: &eframe::CreationContext<'_>,
+        config: AppConfig,
+        config_warn: Option<String>,
+    ) -> Self {
         let lang = config.language.unwrap_or_else(Language::detect_system);
         let (catalog, catalog_warn) = load_catalog(lang);
         let s = Strings::new(lang);
@@ -410,7 +260,8 @@ impl AgentHubApp {
                 let _ = fs::remove_file(&pending.marker);
                 let label = s.action_label(pending.action.key());
                 if ok {
-                    finished_feedback = Some((s.action_completed(label, &pending.agent_name), false));
+                    finished_feedback =
+                        Some((s.action_completed(label, &pending.agent_name), false));
                 } else {
                     finished_feedback = Some((s.action_failed(label, &pending.agent_name), true));
                 }
@@ -439,33 +290,33 @@ impl AgentHubApp {
 
     fn poll_scan(&mut self, ctx: &egui::Context) {
         let s = Strings::new(self.lang);
-        if self.scanning {
-            if let Some(rx) = &self.scan_rx {
-                match rx.try_recv() {
-                    Ok(results) => {
-                        let installed = results.iter().filter(|st| st.installed).count();
-                        let total = results.len();
-                        self.statuses = results.into_iter().map(|st| (st.id.clone(), st)).collect();
-                        self.scanning = false;
-                        self.scan_rx = None;
-                        self.feedback = Some((
-                            if installed > 0 {
-                                s.scan_checking(installed, total)
-                            } else {
-                                s.scan_none(total)
-                            },
-                            false,
-                        ));
-                        self.start_update_checks();
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {
-                        ctx.request_repaint_after(Duration::from_millis(120));
-                    }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        self.scanning = false;
-                        self.scan_rx = None;
-                        self.feedback = Some((s.scan_error().to_string(), true));
-                    }
+        if self.scanning
+            && let Some(rx) = &self.scan_rx
+        {
+            match rx.try_recv() {
+                Ok(results) => {
+                    let installed = results.iter().filter(|st| st.installed).count();
+                    let total = results.len();
+                    self.statuses = results.into_iter().map(|st| (st.id.clone(), st)).collect();
+                    self.scanning = false;
+                    self.scan_rx = None;
+                    self.feedback = Some((
+                        if installed > 0 {
+                            s.scan_checking(installed, total)
+                        } else {
+                            s.scan_none(total)
+                        },
+                        false,
+                    ));
+                    self.start_update_checks();
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.scanning = false;
+                    self.scan_rx = None;
+                    self.feedback = Some((s.scan_error().to_string(), true));
                 }
             }
         }
@@ -696,7 +547,10 @@ impl AgentHubApp {
             .enumerate()
             .filter_map(|(idx, spec)| {
                 let installed = self.statuses.get(&spec.id).is_some_and(|st| st.installed);
-                let outdated = matches!(self.updates.get(&spec.id), Some(UpdateState::Outdated { .. }));
+                let outdated = matches!(
+                    self.updates.get(&spec.id),
+                    Some(UpdateState::Outdated { .. })
+                );
                 (installed && outdated).then_some(idx)
             })
             .collect();
@@ -723,7 +577,10 @@ impl AgentHubApp {
                     return None;
                 }
                 let installed = self.statuses.get(&spec.id).is_some_and(|st| st.installed);
-                let outdated = matches!(self.updates.get(&spec.id), Some(UpdateState::Outdated { .. }));
+                let outdated = matches!(
+                    self.updates.get(&spec.id),
+                    Some(UpdateState::Outdated { .. })
+                );
                 match self.config.last_status_filter {
                     StatusFilter::All => {}
                     StatusFilter::Installed if !installed => return None,
@@ -756,8 +613,14 @@ impl AgentHubApp {
             }
             SortMode::InstalledFirst => {
                 indices.sort_by(|&a, &b| {
-                    let ia = self.statuses.get(&self.catalog[a].id).is_some_and(|st| st.installed);
-                    let ib = self.statuses.get(&self.catalog[b].id).is_some_and(|st| st.installed);
+                    let ia = self
+                        .statuses
+                        .get(&self.catalog[a].id)
+                        .is_some_and(|st| st.installed);
+                    let ib = self
+                        .statuses
+                        .get(&self.catalog[b].id)
+                        .is_some_and(|st| st.installed);
                     ib.cmp(&ia).then_with(|| Ordering::Equal)
                 });
             }
@@ -833,8 +696,8 @@ impl AgentHubApp {
                 self.config.last_status_filter = StatusFilter::Installed;
                 self.config_dirty = true;
             }
-            if outdated_count > 0 || self.config.last_status_filter == StatusFilter::Outdated {
-                if filter_pill(
+            if (outdated_count > 0 || self.config.last_status_filter == StatusFilter::Outdated)
+                && filter_pill(
                     ui,
                     &s.filter_updates(outdated_count),
                     self.config.last_status_filter == StatusFilter::Outdated,
@@ -844,10 +707,9 @@ impl AgentHubApp {
                 )
                 .on_hover_text(s.tip_filter_updates())
                 .clicked()
-                {
-                    self.config.last_status_filter = StatusFilter::Outdated;
-                    self.config_dirty = true;
-                }
+            {
+                self.config.last_status_filter = StatusFilter::Outdated;
+                self.config_dirty = true;
             }
             if filter_pill(
                 ui,
@@ -863,8 +725,8 @@ impl AgentHubApp {
                 self.config_dirty = true;
             }
 
-            if outdated_count >= 2 {
-                if filter_pill(
+            if outdated_count >= 2
+                && filter_pill(
                     ui,
                     &s.update_all(outdated_count),
                     true,
@@ -874,9 +736,8 @@ impl AgentHubApp {
                 )
                 .on_hover_text(s.tip_update_all())
                 .clicked()
-                {
-                    self.update_all_outdated();
-                }
+            {
+                self.update_all_outdated();
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -905,7 +766,12 @@ impl AgentHubApp {
                     p.active_neutral_fg,
                     p,
                 )
-                .on_hover_text(format!("{} → {} · {}", self.lang.label(), next_lang.label(), s.tip_lang()))
+                .on_hover_text(format!(
+                    "{} → {} · {}",
+                    self.lang.label(),
+                    next_lang.label(),
+                    s.tip_lang()
+                ))
                 .clicked()
                 {
                     self.lang = next_lang;
@@ -976,17 +842,16 @@ impl AgentHubApp {
                         .on_hover_text(s.tip_ctx_label());
 
                         ui.spacing_mut().slider_width = 104.0;
-                        let slider = egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
-                            .show_value(false)
-                            .trailing_fill(true);
+                        let slider =
+                            egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
+                                .show_value(false)
+                                .trailing_fill(true);
                         if ui.add(slider).on_hover_text(s.tip_ctx_slider()).changed() {
                             let next = CONTEXT_PRESETS[preset_idx];
                             self.config.global_context_tokens = next;
                             self.config_dirty = true;
-                            self.feedback = Some((
-                                s.global_ctx_changed(&format_tokens(next), next),
-                                false,
-                            ));
+                            self.feedback =
+                                Some((s.global_ctx_changed(&format_tokens(next), next), false));
                         }
 
                         ui.add_sized(
@@ -1052,10 +917,26 @@ impl AgentHubApp {
                     )
                     .width(74.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.config.sort_mode, SortMode::Catalog, s.sort_catalog());
-                        ui.selectable_value(&mut self.config.sort_mode, SortMode::InstalledFirst, s.sort_installed());
-                        ui.selectable_value(&mut self.config.sort_mode, SortMode::OutdatedFirst, s.sort_outdated());
-                        ui.selectable_value(&mut self.config.sort_mode, SortMode::NameAsc, s.sort_name());
+                        ui.selectable_value(
+                            &mut self.config.sort_mode,
+                            SortMode::Catalog,
+                            s.sort_catalog(),
+                        );
+                        ui.selectable_value(
+                            &mut self.config.sort_mode,
+                            SortMode::InstalledFirst,
+                            s.sort_installed(),
+                        );
+                        ui.selectable_value(
+                            &mut self.config.sort_mode,
+                            SortMode::OutdatedFirst,
+                            s.sort_outdated(),
+                        );
+                        ui.selectable_value(
+                            &mut self.config.sort_mode,
+                            SortMode::NameAsc,
+                            s.sort_name(),
+                        );
                     })
                     .response
                     .on_hover_text(s.tip_sort());
@@ -1073,10 +954,26 @@ impl AgentHubApp {
                     )
                     .width(86.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.config.last_category_filter, CategoryFilter::All, s.category_all());
-                        ui.selectable_value(&mut self.config.last_category_filter, CategoryFilter::CodingCli, "Coding CLI");
-                        ui.selectable_value(&mut self.config.last_category_filter, CategoryFilter::PersonalGateway, "Personal");
-                        ui.selectable_value(&mut self.config.last_category_filter, CategoryFilter::Autonomous, s.category_autonomous());
+                        ui.selectable_value(
+                            &mut self.config.last_category_filter,
+                            CategoryFilter::All,
+                            s.category_all(),
+                        );
+                        ui.selectable_value(
+                            &mut self.config.last_category_filter,
+                            CategoryFilter::CodingCli,
+                            "Coding CLI",
+                        );
+                        ui.selectable_value(
+                            &mut self.config.last_category_filter,
+                            CategoryFilter::PersonalGateway,
+                            "Personal",
+                        );
+                        ui.selectable_value(
+                            &mut self.config.last_category_filter,
+                            CategoryFilter::Autonomous,
+                            s.category_autonomous(),
+                        );
                     });
                 if self.config.last_category_filter != prev_cat {
                     self.config_dirty = true;
@@ -1125,7 +1022,11 @@ impl AgentHubApp {
 
                 #[cfg(windows)]
                 {
-                    ui.label(RichText::new(s.launch_in()).size(10.5).color(p.text_secondary));
+                    ui.label(
+                        RichText::new(s.launch_in())
+                            .size(10.5)
+                            .color(p.text_secondary),
+                    );
                     if filter_pill(
                         ui,
                         LaunchShell::PowerShell.label(),
@@ -1157,8 +1058,12 @@ impl AgentHubApp {
                     ui.separator();
                 }
 
-                ui.label(RichText::new(s.layout_label()).size(10.5).color(p.text_secondary))
-                    .on_hover_text(s.tip_layout());
+                ui.label(
+                    RichText::new(s.layout_label())
+                        .size(10.5)
+                        .color(p.text_secondary),
+                )
+                .on_hover_text(s.tip_layout());
                 for (mode, label) in [
                     (LayoutMode::Auto, s.layout_auto()),
                     (LayoutMode::OneColumn, s.layout_one()),
@@ -1206,8 +1111,12 @@ impl AgentHubApp {
         let spec_id = self.catalog[idx].id.clone();
         let spec_name = self.catalog[idx].name.clone();
         let spec_cat = self.catalog[idx].category;
-        let spec_desc = self.catalog[idx].localized_description(self.lang).to_string();
-        let spec_ctx_note = self.catalog[idx].localized_context_note(self.lang).to_string();
+        let spec_desc = self.catalog[idx]
+            .localized_description(self.lang)
+            .to_string();
+        let spec_ctx_note = self.catalog[idx]
+            .localized_context_note(self.lang)
+            .to_string();
         let spec_icon = self.catalog[idx].icon.clone();
         let spec_repo_url = self.catalog[idx].repo_url.clone();
         let spec_web_url = self.catalog[idx]
@@ -1222,7 +1131,9 @@ impl AgentHubApp {
             Some(st) => (
                 st.installed,
                 st.version.clone(),
-                st.executable.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                st.executable
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned()),
                 st.executable.clone(),
             ),
             None => (false, None, None, None),
@@ -1266,339 +1177,360 @@ impl AgentHubApp {
         let mut trigger: Option<AgentAction> = None;
         let mut ask_uninstall = false;
 
-        ui.allocate_ui_with_layout(
-            Vec2::new(card_w, 0.0),
-            Layout::top_down(Align::Min),
-            |ui| {
-                egui::Frame::new()
-                    .fill(bg_color)
-                    .stroke(Stroke::new(1.0_f32, border_color))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(pad_x, pad_y))
-                    .show(ui, |ui| {
-                        ui.set_min_width(inner_w);
-                        ui.set_max_width(inner_w);
+        ui.allocate_ui_with_layout(Vec2::new(card_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            egui::Frame::new()
+                .fill(bg_color)
+                .stroke(Stroke::new(1.0_f32, border_color))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(pad_x, pad_y))
+                .show(ui, |ui| {
+                    ui.set_min_width(inner_w);
+                    ui.set_max_width(inner_w);
 
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
 
-                            let texture_id = self
-                                .logos
-                                .get(ctx, &spec_id, spec_icon.as_deref())
-                                .map(|t| t.id());
-                            egui::Frame::new()
-                                .fill(p.logo_bg)
-                                .stroke(Stroke::new(1.0_f32, p.logo_border))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::same(1))
-                                .show(ui, |ui| {
-                                    if let Some(tid) = texture_id {
-                                        ui.add(
-                                            egui::Image::new((tid, Vec2::splat(logo_size)))
-                                                .corner_radius(CornerRadius::same(5)),
-                                        );
-                                    } else {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            Vec2::splat(logo_size),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().text(
-                                            rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            spec_name
-                                                .chars()
-                                                .next()
-                                                .unwrap_or('?')
-                                                .to_ascii_uppercase(),
-                                            FontId::proportional(13.0),
-                                            p.text_primary,
-                                        );
-                                    }
-                                });
-
-                            let dot_color = if is_outdated {
-                                p.accent_orange
-                            } else if installed {
-                                p.accent_green_dot
-                            } else {
-                                p.dot_missing
-                            };
-                            let dot_tip = if is_outdated {
-                                s.dot_outdated()
-                            } else if installed {
-                                s.dot_installed()
-                            } else {
-                                s.dot_missing()
-                            };
-                            let (dot_rect, dot_resp) =
-                                ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
-                            ui.painter()
-                                .circle_filled(dot_rect.center(), 3.1, dot_color);
-                            dot_resp.on_hover_text(dot_tip);
-
-                            ui.label(
-                                RichText::new(&spec_name)
-                                    .size(13.0)
-                                    .strong()
-                                    .color(p.text_primary),
-                            )
-                            .on_hover_text(format!(
-                                "{} · {}\n{}",
-                                s.category_label(spec_cat),
-                                spec_desc,
-                                spec_ctx_note
-                            ));
-
-                            if installed {
-                                let ver_short = version
-                                    .as_deref()
-                                    .map(|v| v.chars().take(18).collect::<String>())
-                                    .unwrap_or_else(|| "ok".to_string());
-                                let ver_resp = ui.label(
-                                    RichText::new(ver_short)
-                                        .size(9.8)
-                                        .monospace()
-                                        .color(p.text_secondary),
-                                );
-                                if let Some(ref path) = exe_path_str {
-                                    ver_resp.on_hover_text(path);
+                        let texture_id = self
+                            .logos
+                            .get(ctx, &spec_id, spec_icon.as_deref())
+                            .map(|t| t.id());
+                        egui::Frame::new()
+                            .fill(p.logo_bg)
+                            .stroke(Stroke::new(1.0_f32, p.logo_border))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::same(1))
+                            .show(ui, |ui| {
+                                if let Some(tid) = texture_id {
+                                    ui.add(
+                                        egui::Image::new((tid, Vec2::splat(logo_size)))
+                                            .corner_radius(CornerRadius::same(5)),
+                                    );
+                                } else {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(logo_size),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        spec_name
+                                            .chars()
+                                            .next()
+                                            .unwrap_or('?')
+                                            .to_ascii_uppercase(),
+                                        FontId::proportional(13.0),
+                                        p.text_primary,
+                                    );
                                 }
+                            });
 
-                                match &update_state {
-                                    Some(UpdateState::Outdated { latest }) => {
-                                        egui::Frame::new()
-                                            .fill(p.outdated_pill_bg)
-                                            .stroke(Stroke::new(1.0_f32, p.outdated_pill_border))
-                                            .corner_radius(CornerRadius::same(7))
-                                            .inner_margin(Margin::symmetric(4, 0))
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                                    ui_icons::inline_icon(
-                                                        ui,
-                                                        Icon::Update,
-                                                        8.5,
-                                                        p.outdated_pill_fg,
-                                                        1.5,
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(latest)
-                                                            .size(9.2)
-                                                            .monospace()
-                                                            .strong()
-                                                            .color(p.outdated_pill_fg),
-                                                    );
-                                                });
+                        let dot_color = if is_outdated {
+                            p.accent_orange
+                        } else if installed {
+                            p.accent_green_dot
+                        } else {
+                            p.dot_missing
+                        };
+                        let dot_tip = if is_outdated {
+                            s.dot_outdated()
+                        } else if installed {
+                            s.dot_installed()
+                        } else {
+                            s.dot_missing()
+                        };
+                        let (dot_rect, dot_resp) =
+                            ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 3.1, dot_color);
+                        dot_resp.on_hover_text(dot_tip);
+
+                        ui.label(
+                            RichText::new(&spec_name)
+                                .size(13.0)
+                                .strong()
+                                .color(p.text_primary),
+                        )
+                        .on_hover_text(format!(
+                            "{} · {}\n{}",
+                            s.category_label(spec_cat),
+                            spec_desc,
+                            spec_ctx_note
+                        ));
+
+                        if installed {
+                            let ver_short = version
+                                .as_deref()
+                                .map(|v| v.chars().take(18).collect::<String>())
+                                .unwrap_or_else(|| "ok".to_string());
+                            let ver_resp = ui.label(
+                                RichText::new(ver_short)
+                                    .size(9.8)
+                                    .monospace()
+                                    .color(p.text_secondary),
+                            );
+                            if let Some(ref path) = exe_path_str {
+                                ver_resp.on_hover_text(path);
+                            }
+
+                            match &update_state {
+                                Some(UpdateState::Outdated { latest }) => {
+                                    egui::Frame::new()
+                                        .fill(p.outdated_pill_bg)
+                                        .stroke(Stroke::new(1.0_f32, p.outdated_pill_border))
+                                        .corner_radius(CornerRadius::same(7))
+                                        .inner_margin(Margin::symmetric(4, 0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 2.0;
+                                                ui_icons::inline_icon(
+                                                    ui,
+                                                    Icon::Update,
+                                                    8.5,
+                                                    p.outdated_pill_fg,
+                                                    1.5,
+                                                );
+                                                ui.label(
+                                                    RichText::new(latest)
+                                                        .size(9.2)
+                                                        .monospace()
+                                                        .strong()
+                                                        .color(p.outdated_pill_fg),
+                                                );
                                             });
-                                    }
-                                    Some(UpdateState::UpToDate { latest }) => {
-                                        ui_icons::inline_icon(
-                                            ui,
-                                            Icon::Check,
-                                            10.5,
-                                            p.accent_green_dot,
-                                            1.7,
-                                        )
-                                        .on_hover_text(s.up_to_date(latest));
-                                    }
-                                    Some(UpdateState::Error(err)) => {
-                                        ui.label(
-                                            RichText::new("!")
-                                                .size(10.5)
-                                                .strong()
-                                                .color(p.accent_orange),
-                                        )
-                                        .on_hover_text(s.update_error(err));
-                                    }
-                                    Some(UpdateState::Checking) => {
-                                        ui.add(egui::Spinner::new().size(10.0));
-                                    }
-                                    _ => {}
+                                        });
+                                }
+                                Some(UpdateState::UpToDate { latest }) => {
+                                    ui_icons::inline_icon(
+                                        ui,
+                                        Icon::Check,
+                                        10.5,
+                                        p.accent_green_dot,
+                                        1.7,
+                                    )
+                                    .on_hover_text(s.up_to_date(latest));
+                                }
+                                Some(UpdateState::Error(err)) => {
+                                    ui.label(
+                                        RichText::new("!")
+                                            .size(10.5)
+                                            .strong()
+                                            .color(p.accent_orange),
+                                    )
+                                    .on_hover_text(s.update_error(err));
+                                }
+                                Some(UpdateState::Checking) => {
+                                    ui.add(egui::Spinner::new().size(10.0));
+                                }
+                                _ => {}
+                            }
+                        }
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+
+                            let launch_resp = ui_icons::filled_icon_button(
+                                ui,
+                                Icon::Play,
+                                24.0,
+                                if installed {
+                                    p.accent_green
+                                } else {
+                                    p.disabled_bg
+                                },
+                                if installed {
+                                    Color32::WHITE
+                                } else {
+                                    p.disabled_fg
+                                },
+                                if installed {
+                                    Stroke::NONE
+                                } else {
+                                    Stroke::new(1.0_f32, p.disabled_border)
+                                },
+                                installed,
+                            )
+                            .on_hover_text(if installed {
+                                s.tip_launch(
+                                    &format_tokens(global_ctx),
+                                    &launch_preview,
+                                    &spec_ctx_note,
+                                )
+                            } else {
+                                s.tip_launch_disabled().to_string()
+                            });
+                            if installed && launch_resp.clicked() {
+                                trigger = Some(AgentAction::Launch);
+                            }
+
+                            let (update_fill, update_fg, update_stroke, update_tip) = if !installed
+                            {
+                                (
+                                    p.disabled_bg,
+                                    p.disabled_fg,
+                                    Stroke::new(1.0_f32, p.disabled_border),
+                                    s.tip_update_disabled().to_string(),
+                                )
+                            } else if let Some(UpdateState::Outdated { latest }) = &update_state {
+                                (
+                                    p.accent_orange,
+                                    Color32::WHITE,
+                                    Stroke::NONE,
+                                    s.tip_update_available(latest, &update_cmd),
+                                )
+                            } else {
+                                (
+                                    p.update_idle_bg,
+                                    p.update_idle_fg,
+                                    Stroke::new(1.0_f32, p.update_idle_border),
+                                    s.tip_update(&update_cmd),
+                                )
+                            };
+                            let update_resp = ui_icons::filled_icon_button(
+                                ui,
+                                Icon::Update,
+                                24.0,
+                                update_fill,
+                                update_fg,
+                                update_stroke,
+                                installed,
+                            )
+                            .on_hover_text(update_tip);
+                            if installed && update_resp.clicked() {
+                                trigger = Some(AgentAction::Update);
+                            }
+
+                            let install_resp = ui_icons::filled_icon_button(
+                                ui,
+                                Icon::Download,
+                                24.0,
+                                if !installed {
+                                    p.accent_blue
+                                } else {
+                                    p.disabled_bg
+                                },
+                                if !installed {
+                                    Color32::WHITE
+                                } else {
+                                    p.disabled_fg
+                                },
+                                if !installed {
+                                    Stroke::NONE
+                                } else {
+                                    Stroke::new(1.0_f32, p.disabled_border)
+                                },
+                                !installed,
+                            )
+                            .on_hover_text(if !installed {
+                                s.tip_install(&install_cmd)
+                            } else {
+                                s.tip_already_installed().to_string()
+                            });
+                            if !installed && install_resp.clicked() {
+                                trigger = Some(AgentAction::Install);
+                            }
+
+                            ui.add_space(2.0);
+
+                            if installed
+                                && !uninstall_cmd.trim().is_empty()
+                                && ui_icons::icon_button(
+                                    ui,
+                                    Icon::Trash,
+                                    21.0,
+                                    p.accent_red,
+                                    None,
+                                    true,
+                                )
+                                .on_hover_text(s.tip_uninstall(&uninstall_cmd))
+                                .clicked()
+                            {
+                                ask_uninstall = true;
+                            }
+
+                            let is_expanded = self.expanded_advanced.contains(&spec_id);
+                            let args_bg = is_expanded.then_some(p.icon_active_bg);
+                            if ui_icons::icon_button(
+                                ui,
+                                Icon::Sliders,
+                                21.0,
+                                if is_expanded { p.ctx_value } else { p.icon_fg },
+                                args_bg,
+                                true,
+                            )
+                            .on_hover_text(s.tip_extra_args())
+                            .clicked()
+                            {
+                                if is_expanded {
+                                    self.expanded_advanced.remove(&spec_id);
+                                } else {
+                                    self.expanded_advanced.insert(spec_id.clone());
                                 }
                             }
 
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
+                            if ui_icons::icon_button(ui, Icon::Code, 21.0, p.icon_fg, None, true)
+                                .on_hover_text(format!("GitHub · {spec_repo_url}"))
+                                .clicked()
+                            {
+                                open_url = Some(spec_repo_url.clone());
+                            }
 
-                                let launch_resp = ui_icons::filled_icon_button(
-                                    ui,
-                                    Icon::Play,
-                                    24.0,
-                                    if installed { p.accent_green } else { p.disabled_bg },
-                                    if installed { Color32::WHITE } else { p.disabled_fg },
-                                    if installed {
-                                        Stroke::NONE
-                                    } else {
-                                        Stroke::new(1.0_f32, p.disabled_border)
-                                    },
-                                    installed,
+                            if ui_icons::icon_button(ui, Icon::Globe, 21.0, p.icon_fg, None, true)
+                                .on_hover_text(s.tip_web(&spec_web_url))
+                                .clicked()
+                            {
+                                open_url = Some(spec_web_url.clone());
+                            }
+                        });
+                    });
+
+                    if self.expanded_advanced.contains(&spec_id) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let mut extra = extra_args_str.clone();
+                            let edit_w = (inner_w - 52.0).max(100.0);
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut extra)
+                                        .desired_width(edit_w)
+                                        .hint_text(s.extra_args_hint()),
                                 )
-                                .on_hover_text(if installed {
-                                    s.tip_launch(&format_tokens(global_ctx), &launch_preview, &spec_ctx_note)
-                                } else {
-                                    s.tip_launch_disabled().to_string()
-                                });
-                                if installed && launch_resp.clicked() {
-                                    trigger = Some(AgentAction::Launch);
-                                }
+                                .changed()
+                            {
+                                self.config.set_extra_args(&spec_id, extra);
+                                self.config_dirty = true;
+                            }
 
-                                let (update_fill, update_fg, update_stroke, update_tip) =
-                                    if !installed {
-                                        (
-                                            p.disabled_bg,
-                                            p.disabled_fg,
-                                            Stroke::new(1.0_f32, p.disabled_border),
-                                            s.tip_update_disabled().to_string(),
-                                        )
-                                    } else if let Some(UpdateState::Outdated { latest }) =
-                                        &update_state
-                                    {
-                                        (
-                                            p.accent_orange,
-                                            Color32::WHITE,
-                                            Stroke::NONE,
-                                            s.tip_update_available(latest, &update_cmd),
-                                        )
-                                    } else {
-                                        (
-                                            p.update_idle_bg,
-                                            p.update_idle_fg,
-                                            Stroke::new(1.0_f32, p.update_idle_border),
-                                            s.tip_update(&update_cmd),
-                                        )
-                                    };
-                                let update_resp = ui_icons::filled_icon_button(
+                            let cmd_to_copy = if installed {
+                                launch_preview.clone()
+                            } else {
+                                install_cmd.clone()
+                            };
+                            if ui_icons::icon_button(ui, Icon::Copy, 20.0, p.icon_fg, None, true)
+                                .on_hover_text(format!("{}\n{cmd_to_copy}", s.tip_copy_cmd()))
+                                .clicked()
+                            {
+                                copy_text = Some(cmd_to_copy);
+                            }
+
+                            if !extra_args_str.is_empty()
+                                && ui_icons::icon_button(
                                     ui,
-                                    Icon::Update,
-                                    24.0,
-                                    update_fill,
-                                    update_fg,
-                                    update_stroke,
-                                    installed,
-                                )
-                                .on_hover_text(update_tip);
-                                if installed && update_resp.clicked() {
-                                    trigger = Some(AgentAction::Update);
-                                }
-
-                                let install_resp = ui_icons::filled_icon_button(
-                                    ui,
-                                    Icon::Download,
-                                    24.0,
-                                    if !installed { p.accent_blue } else { p.disabled_bg },
-                                    if !installed { Color32::WHITE } else { p.disabled_fg },
-                                    if !installed {
-                                        Stroke::NONE
-                                    } else {
-                                        Stroke::new(1.0_f32, p.disabled_border)
-                                    },
-                                    !installed,
-                                )
-                                .on_hover_text(if !installed {
-                                    s.tip_install(&install_cmd)
-                                } else {
-                                    s.tip_already_installed().to_string()
-                                });
-                                if !installed && install_resp.clicked() {
-                                    trigger = Some(AgentAction::Install);
-                                }
-
-                                ui.add_space(2.0);
-
-                                if installed && !uninstall_cmd.trim().is_empty() {
-                                    if ui_icons::icon_button(
-                                        ui,
-                                        Icon::Trash,
-                                        21.0,
-                                        p.accent_red,
-                                        None,
-                                        true,
-                                    )
-                                    .on_hover_text(s.tip_uninstall(&uninstall_cmd))
-                                    .clicked()
-                                    {
-                                        ask_uninstall = true;
-                                    }
-                                }
-
-                                let is_expanded = self.expanded_advanced.contains(&spec_id);
-                                let args_bg = is_expanded.then_some(p.icon_active_bg);
-                                if ui_icons::icon_button(
-                                    ui,
-                                    Icon::Sliders,
-                                    21.0,
-                                    if is_expanded { p.ctx_value } else { p.icon_fg },
-                                    args_bg,
+                                    Icon::Close,
+                                    20.0,
+                                    p.text_muted,
+                                    None,
                                     true,
                                 )
-                                .on_hover_text(s.tip_extra_args())
+                                .on_hover_text(s.tip_reset_args())
                                 .clicked()
-                                {
-                                    if is_expanded {
-                                        self.expanded_advanced.remove(&spec_id);
-                                    } else {
-                                        self.expanded_advanced.insert(spec_id.clone());
-                                    }
-                                }
-
-                                if ui_icons::icon_button(ui, Icon::Code, 21.0, p.icon_fg, None, true)
-                                    .on_hover_text(format!("GitHub · {spec_repo_url}"))
-                                    .clicked()
-                                {
-                                    open_url = Some(spec_repo_url.clone());
-                                }
-
-                                if ui_icons::icon_button(ui, Icon::Globe, 21.0, p.icon_fg, None, true)
-                                    .on_hover_text(s.tip_web(&spec_web_url))
-                                    .clicked()
-                                {
-                                    open_url = Some(spec_web_url.clone());
-                                }
-                            });
+                            {
+                                self.config.set_extra_args(&spec_id, String::new());
+                                self.config_dirty = true;
+                            }
                         });
-
-                        if self.expanded_advanced.contains(&spec_id) {
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                let mut extra = extra_args_str.clone();
-                                let edit_w = (inner_w - 52.0).max(100.0);
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut extra)
-                                            .desired_width(edit_w)
-                                            .hint_text(s.extra_args_hint()),
-                                    )
-                                    .changed()
-                                {
-                                    self.config.set_extra_args(&spec_id, extra);
-                                    self.config_dirty = true;
-                                }
-
-                                let cmd_to_copy = if installed {
-                                    launch_preview.clone()
-                                } else {
-                                    install_cmd.clone()
-                                };
-                                if ui_icons::icon_button(ui, Icon::Copy, 20.0, p.icon_fg, None, true)
-                                    .on_hover_text(format!("{}\n{cmd_to_copy}", s.tip_copy_cmd()))
-                                    .clicked()
-                                {
-                                    copy_text = Some(cmd_to_copy);
-                                }
-
-                                if !extra_args_str.is_empty()
-                                    && ui_icons::icon_button(ui, Icon::Close, 20.0, p.text_muted, None, true)
-                                        .on_hover_text(s.tip_reset_args())
-                                        .clicked()
-                                {
-                                    self.config.set_extra_args(&spec_id, String::new());
-                                    self.config_dirty = true;
-                                }
-                            });
-                        }
-                    });
-            },
-        );
+                    }
+                });
+        });
 
         if let Some(url) = open_url {
             self.open_target(&url);
@@ -1870,8 +1802,13 @@ fn filter_pill(
     } else {
         Stroke::new(1.0_f32, p.pill_idle_border)
     };
-    ui.painter()
-        .rect(rect, CornerRadius::same(11), bg, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(11),
+        bg,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let pos = egui::Pos2::new(
         rect.center().x - galley.size().x * 0.5,
         rect.center().y - galley.size().y * 0.5,

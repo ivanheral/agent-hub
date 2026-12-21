@@ -8,6 +8,7 @@ mod detector;
 mod i18n;
 mod icons;
 mod runner;
+mod theme;
 mod ui_icons;
 mod updater;
 
@@ -30,7 +31,7 @@ fn main() -> eframe::Result<()> {
     let (cfg, cfg_warn) = AppConfig::load();
     let initial_size = cfg
         .window_size
-        .map(|[w, h]| [w.max(780.0).min(2400.0), h.max(440.0).min(1600.0)])
+        .map(|[w, h]| [w.clamp(780.0, 2400.0), h.clamp(440.0, 1600.0)])
         .unwrap_or([960.0, 780.0]);
 
     let mut viewport = egui::ViewportBuilder::default()

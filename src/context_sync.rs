@@ -37,7 +37,9 @@ pub fn sync_agent_context(
     match agent_id {
         "pi" => {
             let path = home.join(".pi").join("agent").join("models.json");
-            sync_if_exists(&path, lang, |raw| update_pi_models(raw, context_tokens, lang))
+            sync_if_exists(&path, lang, |raw| {
+                update_pi_models(raw, context_tokens, lang)
+            })
         }
         "hermes" => {
             let path = home.join(".hermes").join("config.yaml");
@@ -45,7 +47,9 @@ pub fn sync_agent_context(
         }
         "opencode" => {
             let path = home.join(".config").join("opencode").join("opencode.json");
-            sync_if_exists(&path, lang, |raw| update_opencode_json(raw, context_tokens, lang))
+            sync_if_exists(&path, lang, |raw| {
+                update_opencode_json(raw, context_tokens, lang)
+            })
         }
         "codex" => {
             let path = home.join(".codex").join("config.toml");
@@ -53,11 +57,15 @@ pub fn sync_agent_context(
         }
         "claude" => {
             let path = home.join(".claude").join("settings.json");
-            sync_if_exists(&path, lang, |raw| update_claude_json(raw, context_tokens, lang))
+            sync_if_exists(&path, lang, |raw| {
+                update_claude_json(raw, context_tokens, lang)
+            })
         }
         "qwen" => {
             let path = home.join(".qwen").join("settings.json");
-            sync_if_exists(&path, lang, |raw| update_qwen_json(raw, context_tokens, lang))
+            sync_if_exists(&path, lang, |raw| {
+                update_qwen_json(raw, context_tokens, lang)
+            })
         }
         _ => Ok(None),
     }
@@ -155,8 +163,9 @@ pub fn strip_jsonc(raw: &str) -> String {
         }
 
         // Copia UTF-8 de forma segura si el byte actual inicia un carácter multibyte.
-        let ch_str = &raw[i..];
-        let next_char = ch_str.chars().next().unwrap();
+        let Some(next_char) = raw[i..].chars().next() else {
+            break;
+        };
         out.push(next_char);
         i += next_char.len_utf8();
     }
@@ -228,12 +237,9 @@ fn update_pi_models(
                             obj.insert("contextWindow".into(), Value::from(context_tokens));
                             changed = true;
                         }
-                        if let Some(max_tok) = obj.get("maxTokens").and_then(Value::as_u64) {
-                            if max_tok > context_tokens {
-                                obj.insert("maxTokens".into(), Value::from(context_tokens));
-                                changed = true;
-                                clamped_output = true;
-                            }
+                        if clamp_json_u64(obj, "maxTokens", context_tokens) {
+                            changed = true;
+                            clamped_output = true;
                         }
                     }
                 }
@@ -315,7 +321,9 @@ fn update_hermes_yaml(raw: &str, context_tokens: u64) -> Result<Option<UpdateRes
                 if val_part.trim() != context_tokens.to_string() {
                     changed = true;
                 }
-                out_lines.push(format!("{indent}context_length: {context_tokens}{comment_part}"));
+                out_lines.push(format!(
+                    "{indent}context_length: {context_tokens}{comment_part}"
+                ));
                 continue;
             }
         } else if let Some(rest) = trimmed.strip_prefix("threshold_tokens:") {
@@ -325,7 +333,9 @@ fn update_hermes_yaml(raw: &str, context_tokens: u64) -> Result<Option<UpdateRes
                 if val_part.trim() != threshold.to_string() {
                     changed = true;
                 }
-                out_lines.push(format!("{indent}threshold_tokens: {threshold}{comment_part}"));
+                out_lines.push(format!(
+                    "{indent}threshold_tokens: {threshold}{comment_part}"
+                ));
                 continue;
             }
         }
@@ -374,12 +384,9 @@ fn update_opencode_json(
                             limit.insert("context".into(), Value::from(context_tokens));
                             changed = true;
                         }
-                        if let Some(output) = limit.get("output").and_then(Value::as_u64) {
-                            if output > context_tokens {
-                                limit.insert("output".into(), Value::from(context_tokens));
-                                changed = true;
-                                clamped_output = true;
-                            }
+                        if clamp_json_u64(limit, "output", context_tokens) {
+                            changed = true;
+                            clamped_output = true;
                         }
                     }
                 }
@@ -415,59 +422,46 @@ fn update_codex_toml(raw: &str, context_tokens: u64) -> Result<Option<UpdateResu
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             if !in_table {
-                if !found_window {
-                    out_lines.push(format!("model_context_window = {context_tokens}"));
-                    found_window = true;
-                    changed = true;
-                }
-                if !found_compact {
-                    out_lines.push(format!("model_auto_compact_token_limit = {compact}"));
-                    found_compact = true;
-                    changed = true;
-                }
+                ensure_codex_keys(
+                    &mut out_lines,
+                    &mut found_window,
+                    &mut found_compact,
+                    context_tokens,
+                    compact,
+                    &mut changed,
+                );
             }
             in_table = true;
             out_lines.push(line.to_string());
             continue;
         }
 
-        if !in_table {
-            if let Some(rest) = trimmed.strip_prefix("model_context_window") {
-                if rest.trim_start().starts_with('=') {
-                    let expected = format!("model_context_window = {context_tokens}");
-                    if trimmed != expected {
-                        changed = true;
-                    }
-                    out_lines.push(expected);
-                    found_window = true;
-                    continue;
-                }
-            }
-            if let Some(rest) = trimmed.strip_prefix("model_auto_compact_token_limit") {
-                if rest.trim_start().starts_with('=') {
-                    let expected = format!("model_auto_compact_token_limit = {compact}");
-                    if trimmed != expected {
-                        changed = true;
-                    }
-                    out_lines.push(expected);
-                    found_compact = true;
-                    continue;
-                }
-            }
+        if !in_table
+            && let Some(updated) = upsert_codex_key(
+                trimmed,
+                context_tokens,
+                compact,
+                &mut found_window,
+                &mut found_compact,
+                &mut changed,
+            )
+        {
+            out_lines.push(updated);
+            continue;
         }
 
         out_lines.push(line.to_string());
     }
 
     if !in_table {
-        if !found_window {
-            out_lines.push(format!("model_context_window = {context_tokens}"));
-            changed = true;
-        }
-        if !found_compact {
-            out_lines.push(format!("model_auto_compact_token_limit = {compact}"));
-            changed = true;
-        }
+        ensure_codex_keys(
+            &mut out_lines,
+            &mut found_window,
+            &mut found_compact,
+            context_tokens,
+            compact,
+            &mut changed,
+        );
     }
 
     if !changed {
@@ -492,14 +486,16 @@ fn update_claude_json(
     let mut root = parse_json_or_jsonc(raw, "settings.json (Claude)", lang)?;
     let target = context_tokens.to_string();
 
-    let obj = root
-        .as_object_mut()
-        .ok_or_else(|| Strings::new(lang).err_invalid_json("settings.json (Claude)", "expected object"))?;
+    let obj = root.as_object_mut().ok_or_else(|| {
+        Strings::new(lang).err_invalid_json("settings.json (Claude)", "expected object")
+    })?;
     let env_obj = obj
         .entry("env")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or_else(|| Strings::new(lang).err_invalid_json("settings.json (Claude)", "env must be object"))?;
+        .ok_or_else(|| {
+            Strings::new(lang).err_invalid_json("settings.json (Claude)", "env must be object")
+        })?;
 
     if env_obj
         .get("CLAUDE_CODE_MAX_CONTEXT_TOKENS")
@@ -508,7 +504,10 @@ fn update_claude_json(
     {
         return Ok(None);
     }
-    env_obj.insert("CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(), Value::String(target));
+    env_obj.insert(
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS".into(),
+        Value::String(target),
+    );
     serde_json::to_string_pretty(&root)
         .map(|content| {
             Some(UpdateResult {
@@ -516,7 +515,9 @@ fn update_claude_json(
                 clamped_output: false,
             })
         })
-        .map_err(|err| Strings::new(lang).err_invalid_json("settings.json (Claude)", &err.to_string()))
+        .map_err(|err| {
+            Strings::new(lang).err_invalid_json("settings.json (Claude)", &err.to_string())
+        })
 }
 
 /// Actualiza `model.generationConfig.contextWindowSize` y los proveedores en `~/.qwen/settings.json`.
@@ -528,21 +529,24 @@ fn update_qwen_json(
     let mut root = parse_json_or_jsonc(raw, "settings.json (Qwen)", lang)?;
     let mut changed = false;
 
-    let obj = root
-        .as_object_mut()
-        .ok_or_else(|| Strings::new(lang).err_invalid_json("settings.json (Qwen)", "expected object"))?;
+    let obj = root.as_object_mut().ok_or_else(|| {
+        Strings::new(lang).err_invalid_json("settings.json (Qwen)", "expected object")
+    })?;
 
     let model_obj = obj
         .entry("model")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or_else(|| Strings::new(lang).err_invalid_json("settings.json (Qwen)", "model must be object"))?;
+        .ok_or_else(|| {
+            Strings::new(lang).err_invalid_json("settings.json (Qwen)", "model must be object")
+        })?;
     let gen_cfg = model_obj
         .entry("generationConfig")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or_else(|| {
-            Strings::new(lang).err_invalid_json("settings.json (Qwen)", "generationConfig must be object")
+            Strings::new(lang)
+                .err_invalid_json("settings.json (Qwen)", "generationConfig must be object")
         })?;
 
     if gen_cfg.get("contextWindowSize").and_then(Value::as_u64) != Some(context_tokens) {
@@ -559,13 +563,12 @@ fn update_qwen_json(
                             .entry("generationConfig")
                             .or_insert_with(|| Value::Object(Map::new()))
                             .as_object_mut();
-                        if let Some(pg) = p_gen {
-                            if pg.get("contextWindowSize").and_then(Value::as_u64)
+                        if let Some(pg) = p_gen
+                            && pg.get("contextWindowSize").and_then(Value::as_u64)
                                 != Some(context_tokens)
-                            {
-                                pg.insert("contextWindowSize".into(), Value::from(context_tokens));
-                                changed = true;
-                            }
+                        {
+                            pg.insert("contextWindowSize".into(), Value::from(context_tokens));
+                            changed = true;
                         }
                     }
                 }
@@ -583,7 +586,65 @@ fn update_qwen_json(
                 clamped_output: false,
             })
         })
-        .map_err(|err| Strings::new(lang).err_invalid_json("settings.json (Qwen)", &err.to_string()))
+        .map_err(|err| {
+            Strings::new(lang).err_invalid_json("settings.json (Qwen)", &err.to_string())
+        })
+}
+
+fn clamp_json_u64(obj: &mut Map<String, Value>, key: &str, max: u64) -> bool {
+    if let Some(val) = obj.get(key).and_then(Value::as_u64)
+        && val > max
+    {
+        obj.insert(key.into(), Value::from(max));
+        return true;
+    }
+    false
+}
+
+fn upsert_codex_key(
+    trimmed: &str,
+    context_tokens: u64,
+    compact: u64,
+    found_window: &mut bool,
+    found_compact: &mut bool,
+    changed: &mut bool,
+) -> Option<String> {
+    for (key, value, flag) in [
+        ("model_context_window", context_tokens, found_window),
+        ("model_auto_compact_token_limit", compact, found_compact),
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(key)
+            && rest.trim_start().starts_with('=')
+        {
+            let expected = format!("{key} = {value}");
+            if trimmed != expected {
+                *changed = true;
+            }
+            *flag = true;
+            return Some(expected);
+        }
+    }
+    None
+}
+
+fn ensure_codex_keys(
+    out_lines: &mut Vec<String>,
+    found_window: &mut bool,
+    found_compact: &mut bool,
+    context_tokens: u64,
+    compact: u64,
+    changed: &mut bool,
+) {
+    for (key, value, flag) in [
+        ("model_context_window", context_tokens, found_window),
+        ("model_auto_compact_token_limit", compact, found_compact),
+    ] {
+        if !*flag {
+            out_lines.push(format!("{key} = {value}"));
+            *flag = true;
+            *changed = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -618,18 +679,29 @@ mod tests {
                 }
             }
         }"#;
-        let out = update_pi_models(input, 8_192, Language::Es).unwrap().unwrap();
+        let out = update_pi_models(input, 8_192, Language::Es)
+            .unwrap()
+            .unwrap();
         assert!(out.clamped_output);
         let parsed: Value = serde_json::from_str(&out.content).unwrap();
-        assert_eq!(parsed["providers"]["basalt"]["models"][0]["contextWindow"], 8_192);
-        assert_eq!(parsed["providers"]["basalt"]["models"][0]["maxTokens"], 8_192);
+        assert_eq!(
+            parsed["providers"]["basalt"]["models"][0]["contextWindow"],
+            8_192
+        );
+        assert_eq!(
+            parsed["providers"]["basalt"]["models"][0]["maxTokens"],
+            8_192
+        );
     }
 
     #[test]
     fn updates_hermes_yaml_respecting_sections_and_inline_comments() {
         let input = "model:\n  default: x\n  context_length: 524288 # principal\ncompression:\n  threshold_tokens: 300000 # umbral\nauxiliary:\n  compression:\n    context_length: 524288\ncustom_tool:\n  context_length: 12345\n  threshold_tokens: 999\n";
         let out = update_hermes_yaml(input, 65_536).unwrap().unwrap();
-        assert!(out.content.contains("  context_length: 65536 # principal\n"));
+        assert!(
+            out.content
+                .contains("  context_length: 65536 # principal\n")
+        );
         assert!(out.content.contains("  threshold_tokens: 49152 # umbral\n"));
         assert!(out.content.contains("    context_length: 65536\n"));
         // No debe tocar secciones no relacionadas.
@@ -649,11 +721,19 @@ mod tests {
                 }
             }
         }"#;
-        let out = update_opencode_json(input, 65_536, Language::En).unwrap().unwrap();
+        let out = update_opencode_json(input, 65_536, Language::En)
+            .unwrap()
+            .unwrap();
         assert!(!out.clamped_output);
         let parsed: Value = serde_json::from_str(&out.content).unwrap();
-        assert_eq!(parsed["provider"]["basalt"]["models"]["m1"]["limit"]["context"], 65_536);
-        assert_eq!(parsed["provider"]["basalt"]["models"]["m1"]["limit"]["output"], 16_384);
+        assert_eq!(
+            parsed["provider"]["basalt"]["models"]["m1"]["limit"]["context"],
+            65_536
+        );
+        assert_eq!(
+            parsed["provider"]["basalt"]["models"]["m1"]["limit"]["output"],
+            16_384
+        );
     }
 
     #[test]
@@ -661,20 +741,28 @@ mod tests {
         let input = "model = \"x\"\nmodel_context_window = 524288\nmodel_auto_compact_token_limit = 400000\n\n[model_providers.basalt]\nname = \"Basalt\"\n";
         let out = update_codex_toml(input, 65_536).unwrap().unwrap();
         assert!(out.content.contains("model_context_window = 65536\n"));
-        assert!(out.content.contains("model_auto_compact_token_limit = 49152\n"));
+        assert!(
+            out.content
+                .contains("model_auto_compact_token_limit = 49152\n")
+        );
         assert!(out.content.contains("[model_providers.basalt]\n"));
     }
 
     #[test]
     fn updates_claude_and_qwen_settings() {
-        let claude_in = r#"{ "env": { "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "524288", "FOO": "bar" } }"#;
-        let claude_out = update_claude_json(claude_in, 65_536, Language::Es).unwrap().unwrap();
+        let claude_in =
+            r#"{ "env": { "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "524288", "FOO": "bar" } }"#;
+        let claude_out = update_claude_json(claude_in, 65_536, Language::Es)
+            .unwrap()
+            .unwrap();
         let cp: Value = serde_json::from_str(&claude_out.content).unwrap();
         assert_eq!(cp["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "65536");
         assert_eq!(cp["env"]["FOO"], "bar");
 
         let qwen_in = r#"{ "ui": { "autoModeAcknowledged": true } }"#;
-        let qwen_out = update_qwen_json(qwen_in, 65_536, Language::Es).unwrap().unwrap();
+        let qwen_out = update_qwen_json(qwen_in, 65_536, Language::Es)
+            .unwrap()
+            .unwrap();
         let qp: Value = serde_json::from_str(&qwen_out.content).unwrap();
         assert_eq!(qp["model"]["generationConfig"]["contextWindowSize"], 65_536);
         assert_eq!(qp["ui"]["autoModeAcknowledged"], true);

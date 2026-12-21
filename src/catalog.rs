@@ -6,16 +6,7 @@ use std::path::Path;
 
 /// Pasos discretos del slider de ventana de contexto (en tokens).
 pub const CONTEXT_PRESETS: &[u64] = &[
-    4_096,
-    8_192,
-    16_384,
-    32_768,
-    65_536,
-    131_072,
-    200_000,
-    262_144,
-    524_288,
-    1_048_576,
+    4_096, 8_192, 16_384, 32_768, 65_536, 131_072, 200_000, 262_144, 524_288, 1_048_576,
 ];
 
 /// Contexto inicial por defecto para todos los agentes (64K).
@@ -30,7 +21,7 @@ pub fn format_tokens(tokens: u64) -> String {
         } else {
             format!("{millions:.1}M")
         }
-    } else if tokens % 1024 == 0 {
+    } else if tokens.is_multiple_of(1024) {
         format!("{}K", tokens / 1024)
     } else if tokens >= 1000 {
         format!("{}K", tokens / 1000)
@@ -188,7 +179,11 @@ pub fn load_catalog(lang: Language) -> (Vec<AgentSpec>, Option<String>) {
     (catalog, warning)
 }
 
-fn merge_custom_catalog(catalog: &mut Vec<AgentSpec>, path: &Path, lang: Language) -> Option<String> {
+fn merge_custom_catalog(
+    catalog: &mut Vec<AgentSpec>,
+    path: &Path,
+    lang: Language,
+) -> Option<String> {
     let s = Strings::new(lang);
     if !path.is_file() {
         return None;
@@ -263,8 +258,10 @@ fn spec(
 /// Catálogo integrado de agentes locales y CLI multiplataforma.
 pub fn builtin_catalog() -> Vec<AgentSpec> {
     const GOOSE_WIN_INSTALL: &str = "$dest = Join-Path $env:LOCALAPPDATA 'agent-hub\\bin'; New-Item -ItemType Directory -Force -Path $dest | Out-Null; $zip = Join-Path $env:TEMP 'goose-win.zip'; Invoke-WebRequest -Uri 'https://github.com/aaif-goose/goose/releases/download/stable/goose-x86_64-pc-windows-msvc.zip' -OutFile $zip -UseBasicParsing; & C:\\Windows\\System32\\tar.exe -xf $zip -C $dest --strip-components=1; Remove-Item -Force $zip -ErrorAction SilentlyContinue; $up = [Environment]::GetEnvironmentVariable('Path', 'User'); if ($up -notlike \"*$dest*\") { [Environment]::SetEnvironmentVariable('Path', \"$up;$dest\", 'User') }; Write-Host \"Goose instalado en $dest\" -ForegroundColor Green";
-    const ENV_NOTE_ES: &str = "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.";
-    const ENV_NOTE_EN: &str = "Exports OLLAMA_CONTEXT_LENGTH, NUM_CTX, and AGENT_HUB_CONTEXT_TOKENS on launch.";
+    const ENV_NOTE_ES: &str =
+        "Exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS al lanzar.";
+    const ENV_NOTE_EN: &str =
+        "Exports OLLAMA_CONTEXT_LENGTH, NUM_CTX, and AGENT_HUB_CONTEXT_TOKENS on launch.";
 
     vec![
         spec(
@@ -639,13 +636,42 @@ mod tests {
             assert!(!agent.binaries.is_empty());
             assert!(agent.repo_url.starts_with("https://"));
             assert_eq!(agent.default_context, DEFAULT_CONTEXT_TOKENS);
-            assert!(!agent.install_win.is_empty(), "Falta install_win en {}", agent.id);
-            assert!(!agent.update_win.is_empty(), "Falta update_win en {}", agent.id);
-            assert!(!agent.uninstall_win.is_empty(), "Falta uninstall_win en {}", agent.id);
-            assert!(!agent.install_unix.is_empty(), "Falta install_unix en {}", agent.id);
-            assert!(!agent.update_unix.is_empty(), "Falta update_unix en {}", agent.id);
-            assert!(!agent.uninstall_unix.is_empty(), "Falta uninstall_unix en {}", agent.id);
-            assert!(agent.description_en.as_deref().is_some_and(|s| !s.is_empty()));
+            assert!(
+                !agent.install_win.is_empty(),
+                "Falta install_win en {}",
+                agent.id
+            );
+            assert!(
+                !agent.update_win.is_empty(),
+                "Falta update_win en {}",
+                agent.id
+            );
+            assert!(
+                !agent.uninstall_win.is_empty(),
+                "Falta uninstall_win en {}",
+                agent.id
+            );
+            assert!(
+                !agent.install_unix.is_empty(),
+                "Falta install_unix en {}",
+                agent.id
+            );
+            assert!(
+                !agent.update_unix.is_empty(),
+                "Falta update_unix en {}",
+                agent.id
+            );
+            assert!(
+                !agent.uninstall_unix.is_empty(),
+                "Falta uninstall_unix en {}",
+                agent.id
+            );
+            assert!(
+                agent
+                    .description_en
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty())
+            );
         }
     }
 

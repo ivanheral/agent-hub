@@ -70,7 +70,9 @@ impl LogoCache {
         if !self.textures.contains_key(&key) {
             let bytes = if let Some(raw_path) = custom_icon.filter(|s| !s.trim().is_empty()) {
                 let path = resolve_custom_icon_path(raw_path);
-                fs::read(path).ok().or_else(|| logo_bytes(id).map(|b| b.to_vec()))
+                fs::read(path)
+                    .ok()
+                    .or_else(|| logo_bytes(id).map(|b| b.to_vec()))
             } else {
                 logo_bytes(id).map(|b| b.to_vec())
             };
@@ -87,11 +89,8 @@ impl LogoCache {
             let rgba = img.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             let color_image = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let texture = ctx.load_texture(
-                format!("logo_{key}"),
-                color_image,
-                TextureOptions::LINEAR,
-            );
+            let texture =
+                ctx.load_texture(format!("logo_{key}"), color_image, TextureOptions::LINEAR);
             self.textures.insert(key.clone(), texture);
         }
 

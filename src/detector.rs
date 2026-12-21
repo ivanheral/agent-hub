@@ -62,19 +62,21 @@ fn extra_search_dirs() -> Vec<PathBuf> {
             dirs_list.push(la.join("Microsoft").join("WinGet").join("Links"));
             dirs_list.push(la.join("Programs"));
         }
-        if let Ok(nvm_symlink) = std::env::var("NVM_SYMLINK") {
-            if !nvm_symlink.trim().is_empty() {
-                dirs_list.push(PathBuf::from(nvm_symlink));
-            }
-        }
-        if let Ok(fnm_dir) = std::env::var("FNM_DIR") {
-            if !fnm_dir.trim().is_empty() {
-                dirs_list.push(PathBuf::from(fnm_dir).join("aliases").join("default"));
-            }
-        }
-        if let Ok(scoop_dir) = std::env::var("SCOOP") {
-            if !scoop_dir.trim().is_empty() {
-                dirs_list.push(PathBuf::from(scoop_dir).join("shims"));
+        for (var, suffix) in [
+            ("NVM_SYMLINK", None),
+            ("FNM_DIR", Some("aliases/default")),
+            ("SCOOP", Some("shims")),
+        ] {
+            if let Ok(val) = std::env::var(var)
+                && !val.trim().is_empty()
+            {
+                let mut path = PathBuf::from(val);
+                if let Some(sub) = suffix {
+                    for part in sub.split('/') {
+                        path.push(part);
+                    }
+                }
+                dirs_list.push(path);
             }
         }
     }
@@ -85,7 +87,14 @@ fn extra_search_dirs() -> Vec<PathBuf> {
         dirs_list.push(PathBuf::from("/usr/local/bin"));
         if let Some(home) = dirs::home_dir() {
             dirs_list.push(home.join(".local").join("share").join("pnpm"));
-            dirs_list.push(home.join(".local").join("share").join("fnm").join("aliases").join("default").join("bin"));
+            dirs_list.push(
+                home.join(".local")
+                    .join("share")
+                    .join("fnm")
+                    .join("aliases")
+                    .join("default")
+                    .join("bin"),
+            );
             dirs_list.push(home.join(".nvm").join("current").join("bin"));
         }
     }
@@ -253,10 +262,7 @@ pub fn scan_catalog(catalog: &[AgentSpec]) -> Vec<AgentStatus> {
             })
             .collect();
 
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect()
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
     })
 }
 
@@ -269,7 +275,11 @@ mod tests {
         let dirs = extra_search_dirs();
         let mut seen = std::collections::HashSet::new();
         for dir in &dirs {
-            assert!(seen.insert(dir.clone()), "Directorio duplicado: {}", dir.display());
+            assert!(
+                seen.insert(dir.clone()),
+                "Directorio duplicado: {}",
+                dir.display()
+            );
         }
     }
 

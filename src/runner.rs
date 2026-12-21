@@ -129,7 +129,10 @@ pub fn run_action(
 }
 
 fn is_npm_global_path(path: &Path) -> bool {
-    let lower = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let lower = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
     lower.contains("/appdata/roaming/npm/")
         || lower.contains("/node_modules/")
         || lower.contains("/.nvm/")
@@ -139,28 +142,28 @@ fn is_npm_global_path(path: &Path) -> bool {
 
 /// Elige el comando de actualización adecuado según cómo esté instalado el binario detectado.
 fn resolve_update_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> String {
-    if let Some(exe) = detected_exe {
-        if !is_npm_global_path(exe) {
-            let quoted = quote_for_shell(&exe.to_string_lossy());
-            match spec.id.as_str() {
-                "claude" => {
-                    return if cfg!(windows) {
-                        format!(
-                            "Remove-Item Env:DISABLE_AUTOUPDATER -ErrorAction SilentlyContinue; & {quoted} update"
-                        )
-                    } else {
-                        format!("env -u DISABLE_AUTOUPDATER {quoted} update")
-                    };
-                }
-                "pi" => {
-                    return if cfg!(windows) {
-                        format!("& {quoted} update self")
-                    } else {
-                        format!("{quoted} update self")
-                    };
-                }
-                _ => {}
+    if let Some(exe) = detected_exe
+        && !is_npm_global_path(exe)
+    {
+        let quoted = quote_for_shell(&exe.to_string_lossy());
+        match spec.id.as_str() {
+            "claude" => {
+                return if cfg!(windows) {
+                    format!(
+                        "Remove-Item Env:DISABLE_AUTOUPDATER -ErrorAction SilentlyContinue; & {quoted} update"
+                    )
+                } else {
+                    format!("env -u DISABLE_AUTOUPDATER {quoted} update")
+                };
             }
+            "pi" => {
+                return if cfg!(windows) {
+                    format!("& {quoted} update self")
+                } else {
+                    format!("{quoted} update self")
+                };
+            }
+            _ => {}
         }
     }
     spec.update_cmd().to_string()
@@ -168,17 +171,18 @@ fn resolve_update_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> Stri
 
 /// Evita ejecutar `npm uninstall` cuando el binario detectado de Claude Code es nativo.
 fn resolve_uninstall_command(spec: &AgentSpec, detected_exe: Option<&Path>) -> String {
-    if let Some(exe) = detected_exe {
-        if spec.id == "claude" && !is_npm_global_path(exe) {
-            let quoted = quote_for_shell(&exe.to_string_lossy());
-            return if cfg!(windows) {
-                format!(
-                    "Remove-Item -Force -ErrorAction SilentlyContinue {quoted}; if (Test-Path \"$env:USERPROFILE\\.local\\share\\claude\") {{ Remove-Item -Recurse -Force \"$env:USERPROFILE\\.local\\share\\claude\" }}"
-                )
-            } else {
-                format!("rm -f {quoted} && rm -rf \"$HOME/.local/share/claude\"")
-            };
-        }
+    if let Some(exe) = detected_exe
+        && spec.id == "claude"
+        && !is_npm_global_path(exe)
+    {
+        let quoted = quote_for_shell(&exe.to_string_lossy());
+        return if cfg!(windows) {
+            format!(
+                "Remove-Item -Force -ErrorAction SilentlyContinue {quoted}; if (Test-Path \"$env:USERPROFILE\\.local\\share\\claude\") {{ Remove-Item -Recurse -Force \"$env:USERPROFILE\\.local\\share\\claude\" }}"
+            )
+        } else {
+            format!("rm -f {quoted} && rm -rf \"$HOME/.local/share/claude\"")
+        };
     }
     spec.uninstall_cmd().to_string()
 }
@@ -555,7 +559,9 @@ mod tests {
         let native_claude = Path::new(r"C:\Users\demo\.local\bin\claude.exe");
         let npm_claude = Path::new(r"C:\Users\demo\AppData\Roaming\npm\claude.cmd");
         assert!(resolve_update_command(claude, Some(native_claude)).contains(" update"));
-        assert!(resolve_update_command(claude, Some(native_claude)).contains("DISABLE_AUTOUPDATER"));
+        assert!(
+            resolve_update_command(claude, Some(native_claude)).contains("DISABLE_AUTOUPDATER")
+        );
         assert!(resolve_update_command(claude, Some(npm_claude)).contains("npm install"));
 
         let native_pi = Path::new(r"C:\Users\demo\.pi\agent\bin\pi.cmd");

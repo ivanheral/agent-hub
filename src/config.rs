@@ -161,8 +161,7 @@ impl AppConfig {
         let parent = path
             .parent()
             .ok_or_else(|| format!("Invalid parent directory for {}", path.display()))?;
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("{}: {err}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
 
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -221,8 +220,7 @@ impl AppConfig {
         let path = Self::config_path().ok_or_else(|| s.err_no_config_dir().to_string())?;
         let data = serde_json::to_string_pretty(self)
             .map_err(|err| s.err_serialize_config(&err.to_string()))?;
-        Self::write_atomic(&path, data.as_bytes())
-            .map_err(|err| s.err_save_config(&err))
+        Self::write_atomic(&path, data.as_bytes()).map_err(|err| s.err_save_config(&err))
     }
 
     pub fn extra_args_for(&self, agent_id: &str) -> &str {
@@ -263,7 +261,8 @@ mod tests {
 
     #[test]
     fn write_atomic_creates_and_replaces_file() {
-        let dir = std::env::temp_dir().join(format!("agent-hub-atomic-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agent-hub-atomic-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("settings.json");
 

@@ -33,16 +33,33 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             let s = r * 0.72;
             let gap = r * 0.18;
             let boxes = [
-                Rect::from_min_max(Pos2::new(c.x - s - gap * 0.5, c.y - s - gap * 0.5), Pos2::new(c.x - gap * 0.5, c.y - gap * 0.5)),
-                Rect::from_min_max(Pos2::new(c.x + gap * 0.5, c.y - s - gap * 0.5), Pos2::new(c.x + s + gap * 0.5, c.y - gap * 0.5)),
-                Rect::from_min_max(Pos2::new(c.x - s - gap * 0.5, c.y + gap * 0.5), Pos2::new(c.x - gap * 0.5, c.y + s + gap * 0.5)),
-                Rect::from_min_max(Pos2::new(c.x + gap * 0.5, c.y + gap * 0.5), Pos2::new(c.x + s + gap * 0.5, c.y + s + gap * 0.5)),
+                Rect::from_min_max(
+                    Pos2::new(c.x - s - gap * 0.5, c.y - s - gap * 0.5),
+                    Pos2::new(c.x - gap * 0.5, c.y - gap * 0.5),
+                ),
+                Rect::from_min_max(
+                    Pos2::new(c.x + gap * 0.5, c.y - s - gap * 0.5),
+                    Pos2::new(c.x + s + gap * 0.5, c.y - gap * 0.5),
+                ),
+                Rect::from_min_max(
+                    Pos2::new(c.x - s - gap * 0.5, c.y + gap * 0.5),
+                    Pos2::new(c.x - gap * 0.5, c.y + s + gap * 0.5),
+                ),
+                Rect::from_min_max(
+                    Pos2::new(c.x + gap * 0.5, c.y + gap * 0.5),
+                    Pos2::new(c.x + s + gap * 0.5, c.y + s + gap * 0.5),
+                ),
             ];
             for (i, b) in boxes.iter().enumerate() {
                 if i == 1 {
                     painter.rect_filled(*b, CornerRadius::same(1), color);
                 } else {
-                    painter.rect_stroke(*b, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+                    painter.rect_stroke(
+                        *b,
+                        CornerRadius::same(1),
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
         }
@@ -60,7 +77,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             let mut pts = Vec::with_capacity(steps + 1);
             for i in 0..=steps {
                 let t = start + sweep * (i as f32 / steps as f32);
-                pts.push(Pos2::new(c.x + r * 0.78 * t.cos(), c.y + r * 0.78 * t.sin()));
+                pts.push(Pos2::new(
+                    c.x + r * 0.78 * t.cos(),
+                    c.y + r * 0.78 * t.sin(),
+                ));
             }
             painter.add(egui::Shape::line(pts, stroke));
             let tip = Pos2::new(c.x + r * 0.78 * start.cos(), c.y + r * 0.78 * start.sin());
@@ -88,16 +108,46 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             let mid = c.y + r * 0.25;
             let bot = c.y + r * 0.72;
             painter.line_segment([Pos2::new(c.x, top), Pos2::new(c.x, mid)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.46, mid - r * 0.38), Pos2::new(c.x, mid)], stroke);
-            painter.line_segment([Pos2::new(c.x + r * 0.46, mid - r * 0.38), Pos2::new(c.x, mid)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.75, bot), Pos2::new(c.x + r * 0.75, bot)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.46, mid - r * 0.38),
+                    Pos2::new(c.x, mid),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.46, mid - r * 0.38),
+                    Pos2::new(c.x, mid),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, bot),
+                    Pos2::new(c.x + r * 0.75, bot),
+                ],
+                stroke,
+            );
         }
         Icon::Update => {
             let top = c.y - r * 0.72;
             let bot = c.y + r * 0.72;
             painter.line_segment([Pos2::new(c.x, bot), Pos2::new(c.x, top)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.48, top + r * 0.46), Pos2::new(c.x, top)], stroke);
-            painter.line_segment([Pos2::new(c.x + r * 0.48, top + r * 0.46), Pos2::new(c.x, top)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.48, top + r * 0.46),
+                    Pos2::new(c.x, top),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.48, top + r * 0.46),
+                    Pos2::new(c.x, top),
+                ],
+                stroke,
+            );
         }
         Icon::Play => {
             let pts = vec![
@@ -110,8 +160,14 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
         Icon::Globe => {
             let rad = r * 0.8;
             painter.circle_stroke(c, rad, stroke);
-            painter.line_segment([Pos2::new(c.x - rad, c.y), Pos2::new(c.x + rad, c.y)], stroke);
-            painter.line_segment([Pos2::new(c.x, c.y - rad), Pos2::new(c.x, c.y + rad)], stroke);
+            painter.line_segment(
+                [Pos2::new(c.x - rad, c.y), Pos2::new(c.x + rad, c.y)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - rad), Pos2::new(c.x, c.y + rad)],
+                stroke,
+            );
         }
         Icon::Sliders => {
             let x1 = c.x - r * 0.75;
@@ -132,22 +188,75 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             painter.add(egui::Shape::line(pts, stroke));
         }
         Icon::Code => {
-            painter.line_segment([Pos2::new(c.x - r * 0.75, c.y), Pos2::new(c.x - r * 0.28, c.y - r * 0.48)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.75, c.y), Pos2::new(c.x - r * 0.28, c.y + r * 0.48)], stroke);
-            painter.line_segment([Pos2::new(c.x + r * 0.75, c.y), Pos2::new(c.x + r * 0.28, c.y - r * 0.48)], stroke);
-            painter.line_segment([Pos2::new(c.x + r * 0.75, c.y), Pos2::new(c.x + r * 0.28, c.y + r * 0.48)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y),
+                    Pos2::new(c.x - r * 0.28, c.y - r * 0.48),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y),
+                    Pos2::new(c.x - r * 0.28, c.y + r * 0.48),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.75, c.y),
+                    Pos2::new(c.x + r * 0.28, c.y - r * 0.48),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.75, c.y),
+                    Pos2::new(c.x + r * 0.28, c.y + r * 0.48),
+                ],
+                stroke,
+            );
         }
         Icon::Trash => {
             let lid_y = c.y - r * 0.42;
-            painter.line_segment([Pos2::new(c.x - r * 0.72, lid_y), Pos2::new(c.x + r * 0.72, lid_y)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.26, lid_y - r * 0.28), Pos2::new(c.x + r * 0.26, lid_y - r * 0.28)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.72, lid_y),
+                    Pos2::new(c.x + r * 0.72, lid_y),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.26, lid_y - r * 0.28),
+                    Pos2::new(c.x + r * 0.26, lid_y - r * 0.28),
+                ],
+                stroke,
+            );
             let body = Rect::from_min_max(
                 Pos2::new(c.x - r * 0.54, lid_y),
                 Pos2::new(c.x + r * 0.54, c.y + r * 0.72),
             );
-            painter.rect_stroke(body, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-            painter.line_segment([Pos2::new(c.x - r * 0.18, lid_y + r * 0.3), Pos2::new(c.x - r * 0.18, c.y + r * 0.46)], stroke);
-            painter.line_segment([Pos2::new(c.x + r * 0.18, lid_y + r * 0.3), Pos2::new(c.x + r * 0.18, c.y + r * 0.46)], stroke);
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.18, lid_y + r * 0.3),
+                    Pos2::new(c.x - r * 0.18, c.y + r * 0.46),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.18, lid_y + r * 0.3),
+                    Pos2::new(c.x + r * 0.18, c.y + r * 0.46),
+                ],
+                stroke,
+            );
         }
         Icon::Sun => {
             painter.circle_stroke(c, r * 0.38, stroke);
@@ -165,7 +274,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             let mut pts = Vec::with_capacity(steps + 1);
             for i in 0..=steps {
                 let a = start + sweep * (i as f32 / steps as f32);
-                pts.push(Pos2::new(c.x + r * 0.72 * a.cos(), c.y + r * 0.72 * a.sin()));
+                pts.push(Pos2::new(
+                    c.x + r * 0.72 * a.cos(),
+                    c.y + r * 0.72 * a.sin(),
+                ));
             }
             let inner_steps = 10;
             let offset_c = Pos2::new(c.x + r * 0.3, c.y - r * 0.18);
@@ -190,16 +302,32 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
                 Pos2::new(c.x - r * 0.28, c.y - r * 0.28),
                 Pos2::new(c.x + r * 0.72, c.y + r * 0.76),
             );
-            painter.rect_stroke(back, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-            painter.rect_stroke(front, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                back,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                front,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
         }
         Icon::Close => {
             painter.line_segment(
-                [Pos2::new(c.x - r * 0.56, c.y - r * 0.56), Pos2::new(c.x + r * 0.56, c.y + r * 0.56)],
+                [
+                    Pos2::new(c.x - r * 0.56, c.y - r * 0.56),
+                    Pos2::new(c.x + r * 0.56, c.y + r * 0.56),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [Pos2::new(c.x + r * 0.56, c.y - r * 0.56), Pos2::new(c.x - r * 0.56, c.y + r * 0.56)],
+                [
+                    Pos2::new(c.x + r * 0.56, c.y - r * 0.56),
+                    Pos2::new(c.x - r * 0.56, c.y + r * 0.56),
+                ],
                 stroke,
             );
         }
@@ -274,8 +402,13 @@ pub fn filled_icon_button(
     } else {
         fill
     };
-    ui.painter()
-        .rect(rect, CornerRadius::same(6), effective_fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        effective_fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.56));
     paint(ui.painter(), inner, icon, fg, 1.55);
     resp

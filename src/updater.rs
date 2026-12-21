@@ -211,14 +211,14 @@ fn fetch_json(url: &str, is_github: bool) -> Result<Value, FetchError> {
         .get(url)
         .set("User-Agent", USER_AGENT)
         .set("Accept", "application/json");
-    if is_github {
-        if let Some(token) = github_token() {
-            req = req.set("Authorization", &format!("Bearer {token}"));
-        }
+    if is_github && let Some(token) = github_token() {
+        req = req.set("Authorization", &format!("Bearer {token}"));
     }
 
     match req.call() {
-        Ok(resp) => resp.into_json::<Value>().map_err(|_| FetchError::InvalidJson),
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map_err(|_| FetchError::InvalidJson),
         Err(ureq::Error::Status(code, _)) => {
             if code == 429 || (is_github && code == 403) {
                 Err(FetchError::RateLimited)
@@ -326,12 +326,13 @@ fn put_cached_latest(key: &str, latest: &str) {
 }
 
 /// Consulta la última versión publicada del agente, con caché TTL y fallback a GitHub Releases.
-fn fetch_latest_version(spec: &AgentSpec, force_refresh: bool) -> Result<Option<String>, FetchError> {
+fn fetch_latest_version(
+    spec: &AgentSpec,
+    force_refresh: bool,
+) -> Result<Option<String>, FetchError> {
     let cache_key = format!("agent:{}", spec.id);
-    if !force_refresh {
-        if let Some(cached) = get_cached_latest(&cache_key) {
-            return Ok(Some(cached));
-        }
+    if !force_refresh && let Some(cached) = get_cached_latest(&cache_key) {
+        return Ok(Some(cached));
     }
 
     let mut last_err = None;
@@ -365,16 +366,16 @@ fn fetch_latest_version(spec: &AgentSpec, force_refresh: bool) -> Result<Option<
         return Ok(Some(ver));
     }
 
-    if !matches!(spec.version_source, Some(VersionSource::GitHub(_))) {
-        if let Some(slug) = spec.github_slug() {
-            match fetch_github_latest(slug) {
-                Ok(Some(ver)) => {
-                    put_cached_latest(&cache_key, &ver);
-                    return Ok(Some(ver));
-                }
-                Ok(None) => {}
-                Err(e) => last_err = Some(e),
+    if !matches!(spec.version_source, Some(VersionSource::GitHub(_)))
+        && let Some(slug) = spec.github_slug()
+    {
+        match fetch_github_latest(slug) {
+            Ok(Some(ver)) => {
+                put_cached_latest(&cache_key, &ver);
+                return Ok(Some(ver));
             }
+            Ok(None) => {}
+            Err(e) => last_err = Some(e),
         }
     }
 
