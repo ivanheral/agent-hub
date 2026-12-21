@@ -15,6 +15,7 @@ pub enum LaunchShell {
     Cmd,
 }
 
+#[cfg(windows)]
 impl LaunchShell {
     pub fn label(self) -> &'static str {
         match self {

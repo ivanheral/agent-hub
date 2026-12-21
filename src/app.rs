@@ -1,9 +1,9 @@
 use crate::catalog::{
     AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
-use crate::config::{
-    AppConfig, CategoryFilter, LaunchShell, LayoutMode, SortMode, StatusFilter, Theme,
-};
+#[cfg(windows)]
+use crate::config::LaunchShell;
+use crate::config::{AppConfig, CategoryFilter, LayoutMode, SortMode, StatusFilter, Theme};
 use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::i18n::{Language, Strings};

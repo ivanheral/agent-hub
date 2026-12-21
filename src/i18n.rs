@@ -425,6 +425,7 @@ impl Strings {
         )
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn err_spawn_terminal(&self, term: &str, err: &str) -> String {
         format!(
             "{} {term}: {err}",
