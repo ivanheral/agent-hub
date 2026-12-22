@@ -71,7 +71,7 @@ pub fn sync_agent_context(
     }
 }
 
-fn ensure_first_time_backup(path: &Path) -> bool {
+pub(crate) fn ensure_first_time_backup(path: &Path) -> bool {
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -208,7 +208,7 @@ pub fn strip_jsonc(raw: &str) -> String {
     cleaned
 }
 
-fn parse_json_or_jsonc(raw: &str, label: &str, lang: Language) -> Result<Value, String> {
+pub(crate) fn parse_json_or_jsonc(raw: &str, label: &str, lang: Language) -> Result<Value, String> {
     if let Ok(v) = serde_json::from_str::<Value>(raw) {
         return Ok(v);
     }

@@ -21,6 +21,10 @@ pub enum Icon {
     Moon,
     Copy,
     Close,
+    Plug,
+    Edit,
+    Eye,
+    EyeOff,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, stroke_w: f32) {
@@ -327,6 +331,87 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
                 [
                     Pos2::new(c.x + r * 0.56, c.y - r * 0.56),
                     Pos2::new(c.x - r * 0.56, c.y + r * 0.56),
+                ],
+                stroke,
+            );
+        }
+        Icon::Plug => {
+            // Dos patillas superiores + cuerpo del enchufe + cable inferior.
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.34, c.y - r * 0.78),
+                    Pos2::new(c.x - r * 0.34, c.y - r * 0.25),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.34, c.y - r * 0.78),
+                    Pos2::new(c.x + r * 0.34, c.y - r * 0.25),
+                ],
+                stroke,
+            );
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.58, c.y - r * 0.25),
+                Pos2::new(c.x + r * 0.58, c.y + r * 0.32),
+            );
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + r * 0.32),
+                    Pos2::new(c.x, c.y + r * 0.8),
+                ],
+                stroke,
+            );
+        }
+        Icon::Edit => {
+            let pts = vec![
+                Pos2::new(c.x - r * 0.68, c.y + r * 0.68),
+                Pos2::new(c.x - r * 0.55, c.y + r * 0.12),
+                Pos2::new(c.x + r * 0.38, c.y - r * 0.72),
+                Pos2::new(c.x + r * 0.74, c.y - r * 0.36),
+                Pos2::new(c.x - r * 0.14, c.y + r * 0.55),
+                Pos2::new(c.x - r * 0.68, c.y + r * 0.68),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        Icon::Eye => {
+            let steps = 12;
+            let mut top = Vec::with_capacity(steps + 1);
+            let mut bot = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let x = c.x - r * 0.82 + t * r * 1.64;
+                let curve = (t * std::f32::consts::PI).sin() * r * 0.52;
+                top.push(Pos2::new(x, c.y - curve));
+                bot.push(Pos2::new(x, c.y + curve));
+            }
+            painter.add(egui::Shape::line(top, stroke));
+            painter.add(egui::Shape::line(bot, stroke));
+            painter.circle_filled(c, r * 0.24, color);
+        }
+        Icon::EyeOff => {
+            let steps = 12;
+            let mut top = Vec::with_capacity(steps + 1);
+            let mut bot = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let x = c.x - r * 0.82 + t * r * 1.64;
+                let curve = (t * std::f32::consts::PI).sin() * r * 0.48;
+                top.push(Pos2::new(x, c.y - curve));
+                bot.push(Pos2::new(x, c.y + curve));
+            }
+            painter.add(egui::Shape::line(top, stroke));
+            painter.add(egui::Shape::line(bot, stroke));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.72, c.y + r * 0.68),
+                    Pos2::new(c.x + r * 0.72, c.y - r * 0.68),
                 ],
                 stroke,
             );

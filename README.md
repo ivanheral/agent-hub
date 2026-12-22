@@ -25,6 +25,7 @@
 - [¿Por qué usar Agent Hub?](#-por-qué-usar-agent-hub)
 - [Características principales](#-características-principales)
 - [Cómo funciona el slider global de contexto](#-cómo-funciona-el-slider-global-de-contexto)
+- [Buscador y gestor de MCPs](#-buscador-y-gestor-de-mcps)
 - [Catálogo integrado (17 agentes)](#-catálogo-integrado-17-agentes)
 - [Añadir agentes personalizados (`agents.json`)](#-añadir-agentes-personalizados-agentsjson)
 - [Instalación](#-instalación)
@@ -116,6 +117,31 @@ Al pulsar **Lanzar**, Agent Hub aplica ese valor en dos capas:
 
 ---
 
+## Buscador y gestor de MCPs
+
+La pestaña **MCPs** (accesible desde la barra superior o mediante el botón rápido **MCP** de cada tarjeta compatible) centraliza la instalación, edición, sincronización y desinstalación de servidores **Model Context Protocol (MCP)** entre varios agentes a la vez.
+
+- **Buscador unificado:** consulta en vivo el **MCP Registry oficial** (`registry.modelcontextprotocol.io/v0.1/servers`) con caché local TTL de 15 min, permite ampliar la búsqueda con paquetes de **npm** (*Incluir npm*), incluye un **catálogo local curado** de 12 MCPs populares disponible sin red (Filesystem, GitHub, Context7, Playwright, Memory, Sequential Thinking, Fetch, SQLite, PostgreSQL, Brave Search, Puppeteer y Time) y un botón **+ Manual** para servidores `stdio`, `http` o `sse`.
+- **Sincronización multi-agente:** desde un único modal puedes instalar, editar o quitar un MCP en uno o varios agentes mediante checkboxes (con atajos *Detectados / Todos / Ninguno*).
+- **Seguridad:** crea copia `.agent-hub.bak` la primera vez que modifica cada archivo, escribe de forma atómica (`tmp` + `rename`), conserva comentarios/secciones existentes en TOML y YAML, y enmascara claves sensibles (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, etc.) con toggle mostrar/ocultar.
+
+| Agente | Archivo | Formato / clave MCP |
+| --- | --- | --- |
+| **Claude Code** | `~/.claude.json` | JSON (`mcpServers`) |
+| **OpenAI Codex CLI** | `~/.codex/config.toml` | TOML (`[mcp_servers.<id>]`) |
+| **Gemini CLI** | `~/.gemini/settings.json` | JSON (`mcpServers`, `httpUrl`/`url`) |
+| **Qwen Code** | `~/.qwen/settings.json` | JSON (`mcpServers`, `httpUrl`/`url`) |
+| **OpenCode** | `~/.config/opencode/opencode.json` (`.jsonc`) | JSONC (`mcp` v1 / `mcp.servers` v2) |
+| **Pi** | `~/.pi/agent/mcp.json` | JSON (`mcpServers`) |
+| **Hermes Agent** | `~/.hermes/config.yaml` | YAML (`mcp_servers:`) |
+| **Goose** | `%APPDATA%\Block\goose\config\config.yaml` / `~/.config/goose/config.yaml` | YAML (`extensions:`) |
+| **Crush** | `~/.config/crush/crush.json` | JSON (`mcp`) |
+| **Kimi Code CLI** | `~/.kimi-code/mcp.json` | JSON (`mcpServers`, `transport`) |
+| **Mistral Vibe** | `~/.vibe/config.toml` | TOML (`[[mcp_servers]]`) |
+| **nanobot** | `~/.nanobot/config.json` | JSON (`tools.mcpServers`) |
+
+---
+
 ## Catálogo integrado (17 agentes)
 
 | Agente | Categoría | Repositorio oficial |
@@ -189,9 +215,9 @@ Descarga el artefacto correspondiente desde **[GitHub Releases](https://github.c
 
 | Atajo | Acción |
 | --- | --- |
-| `Ctrl+F` | Enfocar el buscador de agentes |
-| `F5` / `Ctrl+R` | Recargar `agents.json`, redetectar agentes y comprobar actualizaciones |
-| `Esc` | Cerrar modal de confirmación, panel de opciones o limpiar búsqueda |
+| `Ctrl+F` | Enfocar el buscador de agentes (o de MCPs en la pestaña MCPs) |
+| `F5` / `Ctrl+R` | Recargar `agents.json`, redetectar agentes/MCPs y comprobar actualizaciones |
+| `Esc` | Cerrar modal activo, panel de opciones o limpiar búsqueda |
 
 ---
 
@@ -205,6 +231,7 @@ flowchart LR
     Det["detector.rs\nEscaneo paralelo en PATH/rutas"]
     Upd["updater.rs\nnpm / PyPI / GitHub (TTL 15 min)"]
     Sync["context_sync.rs\nJSONC / YAML / TOML + .bak"]
+    Mcp["mcp_sync.rs + mcp_registry.rs + mcp_ui.rs\n12 agentes + Registry/npm + curados"]
     Run["runner.rs\nPowerShell / cmd / sh + marker"]
 
     UI --> Cat
@@ -212,9 +239,11 @@ flowchart LR
     UI --> Det
     UI --> Upd
     UI --> Sync
+    UI --> Mcp
     UI --> Run
     Det --> OS["Binarios CLI locales"]
     Upd --> Net["npm / PyPI / GitHub API"]
+    Mcp --> Reg["MCP Registry / npm / configs"]
     Run --> Term["Terminal nativa del SO"]
 ```
 
@@ -238,6 +267,9 @@ agent-hub/
     ├── detector.rs             # Detección paralela de binarios y versiones
     ├── i18n.rs                 # Localización compacta ES/EN con macro static_str!
     ├── icons.rs                # Caché de texturas PNG embebidas e iconos locales
+    ├── mcp_registry.rs         # Catálogo curado + búsqueda en MCP Registry y npm
+    ├── mcp_sync.rs             # Adaptadores MCP (JSON/JSONC, TOML, YAML) para 12 agentes
+    ├── mcp_ui.rs               # Vista MCPs, buscador y modales de instalación/edición
     ├── runner.rs               # Ejecución multiplataforma segura y código de salida
     ├── ui_icons.rs             # Iconografía vectorial dibujada con egui::Painter
     └── updater.rs              # Caché TTL, SemVer y comprobación de auto-update

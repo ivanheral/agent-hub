@@ -6,6 +6,7 @@ const ACCENT_GREEN: Color32 = Color32::from_rgb(22, 163, 74);
 const ACCENT_GREEN_DOT: Color32 = Color32::from_rgb(34, 197, 94);
 const ACCENT_ORANGE: Color32 = Color32::from_rgb(234, 88, 12);
 const ACCENT_RED: Color32 = Color32::from_rgb(239, 68, 68);
+const ACCENT_PURPLE: Color32 = Color32::from_rgb(124, 58, 237);
 const DOT_MISSING: Color32 = Color32::from_rgb(120, 134, 154);
 const FILTER_MISSING_BG: Color32 = Color32::from_rgb(71, 85, 105);
 
@@ -56,6 +57,7 @@ pub struct Palette {
     pub accent_green_dot: Color32,
     pub accent_orange: Color32,
     pub accent_red: Color32,
+    pub accent_purple: Color32,
     pub dot_missing: Color32,
     pub filter_missing_bg: Color32,
     pub modal_backdrop: Color32,
@@ -147,6 +149,7 @@ impl Palette {
             accent_green_dot: ACCENT_GREEN_DOT,
             accent_orange: ACCENT_ORANGE,
             accent_red: ACCENT_RED,
+            accent_purple: ACCENT_PURPLE,
             dot_missing: DOT_MISSING,
             filter_missing_bg: FILTER_MISSING_BG,
             modal_backdrop,

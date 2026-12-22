@@ -8,6 +8,8 @@ use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::i18n::{Language, Strings};
 use crate::icons::LogoCache;
+use crate::mcp_sync::supports_mcp;
+use crate::mcp_ui::{McpState, McpSubTab};
 use crate::runner::{AgentAction, preview_command, read_done_marker, run_action};
 use crate::theme::Palette;
 use crate::ui_icons::{self, Icon};
@@ -54,6 +56,12 @@ fn sort_mode_label(mode: SortMode, s: &Strings) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTab {
+    Agents,
+    Mcps,
+}
+
 struct PendingAction {
     agent_name: String,
     action: AgentAction,
@@ -69,6 +77,8 @@ pub struct AgentHubApp {
     config: AppConfig,
     lang: Language,
     applied_theme: Option<Theme>,
+    active_tab: ActiveTab,
+    mcp: McpState,
     search: String,
     focus_search: bool,
     show_options_panel: bool,
@@ -110,6 +120,8 @@ impl AgentHubApp {
             config,
             lang,
             applied_theme: None,
+            active_tab: ActiveTab::Agents,
+            mcp: McpState::default(),
             search: String::new(),
             focus_search: false,
             show_options_panel: false,
@@ -128,6 +140,7 @@ impl AgentHubApp {
             feedback: initial_feedback,
         };
         app.start_scan(false);
+        app.mcp.start_scan(lang);
         app.start_self_update_check(false);
         app
     }
@@ -182,6 +195,7 @@ impl AgentHubApp {
             self.feedback = Some((w, true));
         }
         self.start_scan(force_updates);
+        self.mcp.start_scan(self.lang);
         self.start_self_update_check(force_updates);
     }
 
@@ -361,6 +375,10 @@ impl AgentHubApp {
             }
         }
 
+        if let Some(fb) = self.mcp.poll(ctx, self.lang) {
+            self.feedback = Some(fb);
+        }
+
         if let Some(rx) = &self.self_update_rx {
             match rx.try_recv() {
                 Ok(latest) => {
@@ -395,13 +413,21 @@ impl AgentHubApp {
         });
 
         if focus_search {
-            self.focus_search = true;
+            match self.active_tab {
+                ActiveTab::Agents => self.focus_search = true,
+                ActiveTab::Mcps => {
+                    self.mcp.sub_tab = McpSubTab::Discover;
+                    self.mcp.focus_search = true;
+                }
+            }
         }
         if trigger_refresh && !self.scanning {
             self.reload_and_scan(true);
         }
         if press_escape {
-            if self.confirm_uninstall.is_some() {
+            if self.mcp.handle_escape() {
+                // Manejado por modales/buscador MCP.
+            } else if self.confirm_uninstall.is_some() {
                 self.confirm_uninstall = None;
             } else if !self.search.is_empty() {
                 self.search.clear();
@@ -654,9 +680,13 @@ impl AgentHubApp {
             .filter(|u| matches!(u, UpdateState::Outdated { .. }))
             .count();
         let missing_count = total.saturating_sub(installed_count);
-        let busy = self.scanning || self.pending_update_checks > 0;
+        let busy = self.scanning
+            || self.pending_update_checks > 0
+            || self.mcp.scanning
+            || self.mcp.searching;
+        let mcp_total = self.mcp.total_installed();
 
-        // Fila 1: Marca + filtros de estado a la izquierda, controles de ventana/idioma/refresco a la derecha
+        // Fila 1: Marca + selector Agentes/MCPs + filtros de estado a la izquierda, controles globales a la derecha
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
 
@@ -672,72 +702,106 @@ impl AgentHubApp {
 
             if filter_pill(
                 ui,
-                &s.filter_all(total),
-                self.config.last_status_filter == StatusFilter::All,
-                p.active_neutral_bg,
-                p.active_neutral_fg,
-                p,
-            )
-            .clicked()
-            {
-                self.config.last_status_filter = StatusFilter::All;
-                self.config_dirty = true;
-            }
-            if filter_pill(
-                ui,
-                &s.filter_installed(installed_count),
-                self.config.last_status_filter == StatusFilter::Installed,
-                p.accent_green,
+                s.tab_agents(),
+                self.active_tab == ActiveTab::Agents,
+                p.accent_blue,
                 Color32::WHITE,
                 p,
             )
             .clicked()
             {
-                self.config.last_status_filter = StatusFilter::Installed;
-                self.config_dirty = true;
+                self.active_tab = ActiveTab::Agents;
             }
-            if (outdated_count > 0 || self.config.last_status_filter == StatusFilter::Outdated)
-                && filter_pill(
-                    ui,
-                    &s.filter_updates(outdated_count),
-                    self.config.last_status_filter == StatusFilter::Outdated,
-                    p.accent_orange,
-                    Color32::WHITE,
-                    p,
-                )
-                .on_hover_text(s.tip_filter_updates())
-                .clicked()
-            {
-                self.config.last_status_filter = StatusFilter::Outdated;
-                self.config_dirty = true;
-            }
+            let mcp_tab_label = if mcp_total > 0 {
+                format!("{} {mcp_total}", s.tab_mcps())
+            } else {
+                s.tab_mcps().to_string()
+            };
             if filter_pill(
                 ui,
-                &s.filter_missing(missing_count),
-                self.config.last_status_filter == StatusFilter::Missing,
-                p.filter_missing_bg,
+                &mcp_tab_label,
+                self.active_tab == ActiveTab::Mcps,
+                p.accent_purple,
                 Color32::WHITE,
                 p,
             )
             .clicked()
             {
-                self.config.last_status_filter = StatusFilter::Missing;
-                self.config_dirty = true;
+                self.active_tab = ActiveTab::Mcps;
             }
 
-            if outdated_count >= 2
-                && filter_pill(
+            if self.active_tab == ActiveTab::Agents {
+                ui.add_space(2.0);
+
+                if filter_pill(
                     ui,
-                    &s.update_all(outdated_count),
-                    true,
-                    p.accent_orange,
+                    &s.filter_all(total),
+                    self.config.last_status_filter == StatusFilter::All,
+                    p.active_neutral_bg,
+                    p.active_neutral_fg,
+                    p,
+                )
+                .clicked()
+                {
+                    self.config.last_status_filter = StatusFilter::All;
+                    self.config_dirty = true;
+                }
+                if filter_pill(
+                    ui,
+                    &s.filter_installed(installed_count),
+                    self.config.last_status_filter == StatusFilter::Installed,
+                    p.accent_green,
                     Color32::WHITE,
                     p,
                 )
-                .on_hover_text(s.tip_update_all())
                 .clicked()
-            {
-                self.update_all_outdated();
+                {
+                    self.config.last_status_filter = StatusFilter::Installed;
+                    self.config_dirty = true;
+                }
+                if (outdated_count > 0 || self.config.last_status_filter == StatusFilter::Outdated)
+                    && filter_pill(
+                        ui,
+                        &s.filter_updates(outdated_count),
+                        self.config.last_status_filter == StatusFilter::Outdated,
+                        p.accent_orange,
+                        Color32::WHITE,
+                        p,
+                    )
+                    .on_hover_text(s.tip_filter_updates())
+                    .clicked()
+                {
+                    self.config.last_status_filter = StatusFilter::Outdated;
+                    self.config_dirty = true;
+                }
+                if filter_pill(
+                    ui,
+                    &s.filter_missing(missing_count),
+                    self.config.last_status_filter == StatusFilter::Missing,
+                    p.filter_missing_bg,
+                    Color32::WHITE,
+                    p,
+                )
+                .clicked()
+                {
+                    self.config.last_status_filter = StatusFilter::Missing;
+                    self.config_dirty = true;
+                }
+
+                if outdated_count >= 2
+                    && filter_pill(
+                        ui,
+                        &s.update_all(outdated_count),
+                        true,
+                        p.accent_orange,
+                        Color32::WHITE,
+                        p,
+                    )
+                    .on_hover_text(s.tip_update_all())
+                    .clicked()
+                {
+                    self.update_all_outdated();
+                }
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -816,170 +880,180 @@ impl AgentHubApp {
             });
         });
 
-        ui.add_space(4.0);
+        // Fila 2: Slider CTX global + búsqueda + categoría + orden (solo en la pestaña Agentes)
+        if self.active_tab == ActiveTab::Agents {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
 
-        // Fila 2: Slider CTX global + búsqueda + categoría + orden (sin solapes en 780px)
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-
-            let mut preset_idx = nearest_preset_index(self.config.global_context_tokens);
-            let selected_tokens = CONTEXT_PRESETS[preset_idx];
-            egui::Frame::new()
-                .fill(p.ctx_bg)
-                .stroke(Stroke::new(1.0_f32, p.ctx_border))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(7, 2))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.label(
-                            RichText::new("CTX")
-                                .size(9.8)
-                                .monospace()
-                                .strong()
-                                .color(p.ctx_label),
-                        )
-                        .on_hover_text(s.tip_ctx_label());
-
-                        ui.spacing_mut().slider_width = 104.0;
-                        let slider =
-                            egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
-                                .show_value(false)
-                                .trailing_fill(true);
-                        if ui.add(slider).on_hover_text(s.tip_ctx_slider()).changed() {
-                            let next = CONTEXT_PRESETS[preset_idx];
-                            self.config.global_context_tokens = next;
-                            self.config_dirty = true;
-                            self.feedback =
-                                Some((s.global_ctx_changed(&format_tokens(next), next), false));
-                        }
-
-                        ui.add_sized(
-                            [34.0, 16.0],
-                            egui::Label::new(
-                                RichText::new(format_tokens(selected_tokens))
-                                    .size(10.8)
-                                    .monospace()
-                                    .strong()
-                                    .color(p.ctx_value),
-                            ),
-                        )
-                        .on_hover_text(format!("{selected_tokens} tokens"));
-                    });
-                });
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-
-                // Buscador con botón limpiar
+                let mut preset_idx = nearest_preset_index(self.config.global_context_tokens);
+                let selected_tokens = CONTEXT_PRESETS[preset_idx];
                 egui::Frame::new()
-                    .fill(p.surface_subtle)
-                    .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
+                    .fill(p.ctx_bg)
+                    .stroke(Stroke::new(1.0_f32, p.ctx_border))
                     .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(6, 2))
+                    .inner_margin(Margin::symmetric(7, 2))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            ui_icons::inline_icon(ui, Icon::Search, 11.5, p.text_secondary, 1.5);
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut self.search)
-                                    .frame(false)
-                                    .hint_text(s.search_hint())
-                                    .desired_width(126.0),
-                            );
-                            if self.focus_search {
-                                resp.request_focus();
-                                self.focus_search = false;
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.label(
+                                RichText::new("CTX")
+                                    .size(9.8)
+                                    .monospace()
+                                    .strong()
+                                    .color(p.ctx_label),
+                            )
+                            .on_hover_text(s.tip_ctx_label());
+
+                            ui.spacing_mut().slider_width = 104.0;
+                            let slider =
+                                egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
+                                    .show_value(false)
+                                    .trailing_fill(true);
+                            if ui.add(slider).on_hover_text(s.tip_ctx_slider()).changed() {
+                                let next = CONTEXT_PRESETS[preset_idx];
+                                self.config.global_context_tokens = next;
+                                self.config_dirty = true;
+                                self.feedback =
+                                    Some((s.global_ctx_changed(&format_tokens(next), next), false));
                             }
-                            if !self.search.is_empty()
-                                && ui_icons::icon_button(
-                                    ui,
-                                    Icon::Close,
-                                    14.0,
-                                    p.text_muted,
-                                    None,
-                                    true,
-                                )
-                                .clicked()
-                            {
-                                self.search.clear();
-                            }
+
+                            ui.add_sized(
+                                [34.0, 16.0],
+                                egui::Label::new(
+                                    RichText::new(format_tokens(selected_tokens))
+                                        .size(10.8)
+                                        .monospace()
+                                        .strong()
+                                        .color(p.ctx_value),
+                                ),
+                            )
+                            .on_hover_text(format!("{selected_tokens} tokens"));
                         });
                     });
 
-                // Combo de ordenación
-                let prev_sort = self.config.sort_mode;
-                egui::ComboBox::from_id_salt("sort_combo")
-                    .selected_text(
-                        RichText::new(sort_mode_label(self.config.sort_mode, &s))
-                            .size(10.6)
-                            .color(p.pill_idle_fg),
-                    )
-                    .width(74.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.config.sort_mode,
-                            SortMode::Catalog,
-                            s.sort_catalog(),
-                        );
-                        ui.selectable_value(
-                            &mut self.config.sort_mode,
-                            SortMode::InstalledFirst,
-                            s.sort_installed(),
-                        );
-                        ui.selectable_value(
-                            &mut self.config.sort_mode,
-                            SortMode::OutdatedFirst,
-                            s.sort_outdated(),
-                        );
-                        ui.selectable_value(
-                            &mut self.config.sort_mode,
-                            SortMode::NameAsc,
-                            s.sort_name(),
-                        );
-                    })
-                    .response
-                    .on_hover_text(s.tip_sort());
-                if self.config.sort_mode != prev_sort {
-                    self.config_dirty = true;
-                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
 
-                // Combo de categoría
-                let prev_cat = self.config.last_category_filter;
-                egui::ComboBox::from_id_salt("category_combo")
-                    .selected_text(
-                        RichText::new(category_filter_label(self.config.last_category_filter, &s))
+                    // Buscador con botón limpiar
+                    egui::Frame::new()
+                        .fill(p.surface_subtle)
+                        .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui_icons::inline_icon(
+                                    ui,
+                                    Icon::Search,
+                                    11.5,
+                                    p.text_secondary,
+                                    1.5,
+                                );
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.search)
+                                        .frame(false)
+                                        .hint_text(s.search_hint())
+                                        .desired_width(126.0),
+                                );
+                                if self.focus_search {
+                                    resp.request_focus();
+                                    self.focus_search = false;
+                                }
+                                if !self.search.is_empty()
+                                    && ui_icons::icon_button(
+                                        ui,
+                                        Icon::Close,
+                                        14.0,
+                                        p.text_muted,
+                                        None,
+                                        true,
+                                    )
+                                    .clicked()
+                                {
+                                    self.search.clear();
+                                }
+                            });
+                        });
+
+                    // Combo de ordenación
+                    let prev_sort = self.config.sort_mode;
+                    egui::ComboBox::from_id_salt("sort_combo")
+                        .selected_text(
+                            RichText::new(sort_mode_label(self.config.sort_mode, &s))
+                                .size(10.6)
+                                .color(p.pill_idle_fg),
+                        )
+                        .width(74.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.config.sort_mode,
+                                SortMode::Catalog,
+                                s.sort_catalog(),
+                            );
+                            ui.selectable_value(
+                                &mut self.config.sort_mode,
+                                SortMode::InstalledFirst,
+                                s.sort_installed(),
+                            );
+                            ui.selectable_value(
+                                &mut self.config.sort_mode,
+                                SortMode::OutdatedFirst,
+                                s.sort_outdated(),
+                            );
+                            ui.selectable_value(
+                                &mut self.config.sort_mode,
+                                SortMode::NameAsc,
+                                s.sort_name(),
+                            );
+                        })
+                        .response
+                        .on_hover_text(s.tip_sort());
+                    if self.config.sort_mode != prev_sort {
+                        self.config_dirty = true;
+                    }
+
+                    // Combo de categoría
+                    let prev_cat = self.config.last_category_filter;
+                    egui::ComboBox::from_id_salt("category_combo")
+                        .selected_text(
+                            RichText::new(category_filter_label(
+                                self.config.last_category_filter,
+                                &s,
+                            ))
                             .size(10.6)
                             .color(p.pill_idle_fg),
-                    )
-                    .width(86.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.config.last_category_filter,
-                            CategoryFilter::All,
-                            s.category_all(),
-                        );
-                        ui.selectable_value(
-                            &mut self.config.last_category_filter,
-                            CategoryFilter::CodingCli,
-                            "Coding CLI",
-                        );
-                        ui.selectable_value(
-                            &mut self.config.last_category_filter,
-                            CategoryFilter::PersonalGateway,
-                            "Personal",
-                        );
-                        ui.selectable_value(
-                            &mut self.config.last_category_filter,
-                            CategoryFilter::Autonomous,
-                            s.category_autonomous(),
-                        );
-                    });
-                if self.config.last_category_filter != prev_cat {
-                    self.config_dirty = true;
-                }
+                        )
+                        .width(86.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.config.last_category_filter,
+                                CategoryFilter::All,
+                                s.category_all(),
+                            );
+                            ui.selectable_value(
+                                &mut self.config.last_category_filter,
+                                CategoryFilter::CodingCli,
+                                "Coding CLI",
+                            );
+                            ui.selectable_value(
+                                &mut self.config.last_category_filter,
+                                CategoryFilter::PersonalGateway,
+                                "Personal",
+                            );
+                            ui.selectable_value(
+                                &mut self.config.last_category_filter,
+                                CategoryFilter::Autonomous,
+                                s.category_autonomous(),
+                            );
+                        });
+                    if self.config.last_category_filter != prev_cat {
+                        self.config_dirty = true;
+                    }
+                });
             });
-        });
+        }
 
         if self.show_options_panel {
             ui.add_space(5.0);
@@ -1173,9 +1247,12 @@ impl AgentHubApp {
         let logo_size = 24.0_f32;
 
         let mut open_url: Option<String> = None;
+        let mut open_mcp = false;
         let mut copy_text: Option<String> = None;
         let mut trigger: Option<AgentAction> = None;
         let mut ask_uninstall = false;
+        let agent_has_mcp = supports_mcp(&spec_id);
+        let agent_mcp_count = self.mcp.count_for_agent(&spec_id);
 
         ui.allocate_ui_with_layout(Vec2::new(card_w, 0.0), Layout::top_down(Align::Min), |ui| {
             egui::Frame::new()
@@ -1480,6 +1557,36 @@ impl AgentHubApp {
                             {
                                 open_url = Some(spec_web_url.clone());
                             }
+
+                            if agent_has_mcp {
+                                if agent_mcp_count > 0 {
+                                    if filter_pill(
+                                        ui,
+                                        &format!("MCP {agent_mcp_count}"),
+                                        true,
+                                        p.accent_purple,
+                                        Color32::WHITE,
+                                        p,
+                                    )
+                                    .on_hover_text(s.mcp_card_tooltip(agent_mcp_count, &spec_name))
+                                    .clicked()
+                                    {
+                                        open_mcp = true;
+                                    }
+                                } else if ui_icons::icon_button(
+                                    ui,
+                                    Icon::Plug,
+                                    21.0,
+                                    p.icon_fg,
+                                    None,
+                                    true,
+                                )
+                                .on_hover_text(s.mcp_tip_card_btn())
+                                .clicked()
+                                {
+                                    open_mcp = true;
+                                }
+                            }
                         });
                     });
 
@@ -1534,6 +1641,11 @@ impl AgentHubApp {
 
         if let Some(url) = open_url {
             self.open_target(&url);
+        }
+        if open_mcp {
+            self.active_tab = ActiveTab::Mcps;
+            self.mcp.sub_tab = McpSubTab::Installed;
+            self.mcp.agent_filter = Some(spec_id);
         }
         if let Some(text) = copy_text {
             ctx.copy_text(text.clone());
@@ -1721,6 +1833,21 @@ impl eframe::App for AgentHubApp {
                     .inner_margin(Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| {
+                if self.active_tab == ActiveTab::Mcps {
+                    if let Some(fb) = self.mcp.render_view(
+                        ui,
+                        &self.catalog,
+                        &self.statuses,
+                        &mut self.config,
+                        &mut self.config_dirty,
+                        self.lang,
+                        &p,
+                    ) {
+                        self.feedback = Some(fb);
+                    }
+                    return;
+                }
+
                 let visible = self.visible_indices();
                 let avail_w = ui.available_width();
                 let scrollbar_gutter = 14.0_f32;
@@ -1773,6 +1900,12 @@ impl eframe::App for AgentHubApp {
             });
 
         self.render_uninstall_modal(ctx, &p);
+        if let Some(fb) = self
+            .mcp
+            .render_modals(ctx, &self.catalog, &self.statuses, self.lang, &p)
+        {
+            self.feedback = Some(fb);
+        }
         self.persist_if_dirty();
     }
 }

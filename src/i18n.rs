@@ -148,6 +148,60 @@ impl Strings {
         tip_reset_args => ("Limpiar argumentos extra", "Clear extra arguments");
         empty_filter => ("Sin agentes que coincidan con el filtro.", "No agents match the current filter.");
         err_no_config_dir => ("No se pudo determinar la carpeta de configuración.", "Could not determine configuration directory.");
+        tab_agents => ("Agentes", "Agents");
+        tab_mcps => ("MCPs", "MCPs");
+        mcp_sub_installed => ("Instalados", "Installed");
+        mcp_sub_discover => ("Buscar", "Discover");
+        mcp_manual_btn => ("+ Manual", "+ Manual");
+        mcp_tip_manual => ("Añadir un servidor MCP manualmente (stdio / HTTP / SSE)", "Add an MCP server manually (stdio / HTTP / SSE)");
+        mcp_search_hint => ("Buscar MCP (ej. github, sql, playwright)...", "Search MCP (e.g. github, sql, playwright)...");
+        mcp_search_btn => ("Buscar", "Search");
+        mcp_include_npm => ("Incluir npm", "Include npm");
+        mcp_tip_include_npm => ("Ampliar la búsqueda remota con paquetes de npm", "Expand remote search with npm packages");
+        mcp_source_curated => ("Popular", "Popular");
+        mcp_source_registry => ("Registry", "Registry");
+        mcp_source_npm => ("npm", "npm");
+        mcp_filter_all_sources => ("Todos", "All");
+        mcp_filter_agent_all => ("Todos", "All");
+        mcp_tip_refresh => ("Reescanear configuraciones MCP de los 12 agentes", "Rescan MCP configs across all 12 agents");
+        mcp_tip_open_config => ("Abrir archivo de configuración MCP", "Open MCP configuration file");
+        mcp_no_servers_agent => ("Sin MCPs configurados todavía.", "No MCP servers configured yet.");
+        mcp_no_servers_all => ("No se encontraron MCPs configurados en los agentes seleccionados.", "No configured MCP servers found for the selected agents.");
+        mcp_config_missing => ("El archivo aún no existe (se creará al instalar).", "Config file does not exist yet (created on install).");
+        mcp_install_btn => ("Instalar", "Install");
+        mcp_manage_btn => ("Gestionar", "Manage");
+        mcp_edit_tip => ("Editar o sincronizar en varios agentes", "Edit or sync across multiple agents");
+        mcp_remove_tip => ("Quitar MCP de este agente", "Remove MCP from this agent");
+        mcp_confirm_remove_title => ("Quitar servidor MCP", "Remove MCP server");
+        mcp_remove_action => ("Quitar", "Remove");
+        mcp_modal_install_title => ("Instalar servidor MCP", "Install MCP server");
+        mcp_modal_edit_title => ("Editar / sincronizar MCP", "Edit / sync MCP");
+        mcp_modal_manual_title => ("Añadir MCP manual", "Add manual MCP");
+        mcp_field_id => ("ID / nombre:", "ID / name:");
+        mcp_field_transport => ("Transporte:", "Transport:");
+        mcp_field_command => ("Comando:", "Command:");
+        mcp_field_args => ("Args:", "Args:");
+        mcp_field_url => ("URL:", "URL:");
+        mcp_field_env => ("Variables de entorno", "Environment variables");
+        mcp_field_headers => ("Cabeceras HTTP", "HTTP headers");
+        mcp_add_kv => ("+ Variable", "+ Variable");
+        mcp_kv_key_hint => ("CLAVE", "KEY");
+        mcp_kv_val_hint => ("valor", "value");
+        mcp_target_agents => ("Agentes destino", "Target agents");
+        mcp_select_detected => ("Detectados", "Detected");
+        mcp_select_all => ("Todos", "All");
+        mcp_select_none => ("Ninguno", "None");
+        mcp_save_apply => ("Aplicar", "Apply");
+        mcp_empty_search => ("Sin resultados MCP para esta búsqueda.", "No MCP results match this search.");
+        mcp_searching => ("Buscando en MCP Registry...", "Searching MCP Registry...");
+        mcp_err_empty_id => ("Indica un nombre/ID válido para el MCP.", "Enter a valid MCP name/ID.");
+        mcp_err_empty_cmd => ("Indica el comando del servidor stdio.", "Enter the stdio server command.");
+        mcp_err_empty_url => ("Indica una URL válida para el servidor remoto.", "Enter a valid URL for the remote server.");
+        mcp_err_no_agents => ("Selecciona al menos un agente destino (o mantén alguno previo para quitar).", "Select at least one target agent.");
+        mcp_toggle_secrets => ("Mostrar/ocultar secretos", "Show/hide secrets");
+        mcp_installed_badge => ("Instalado", "Installed");
+        mcp_detected_short => ("activo", "active");
+        mcp_tip_card_btn => ("Gestionar MCPs de este agente", "Manage MCPs for this agent");
     }
 
     #[cfg(windows)]
@@ -354,6 +408,80 @@ impl Strings {
         match self.lang {
             Language::Es => format!("¿Quieres desinstalar {name}?"),
             Language::En => format!("Do you want to uninstall {name}?"),
+        }
+    }
+
+    pub fn mcp_confirm_remove_body(&self, server: &str, agent: &str) -> String {
+        match self.lang {
+            Language::Es => format!("¿Quieres quitar el MCP '{server}' de {agent}?"),
+            Language::En => format!("Remove MCP '{server}' from {agent}?"),
+        }
+    }
+
+    pub fn mcp_applied_summary(
+        &self,
+        server: &str,
+        installed_on: &[String],
+        removed_from: &[String],
+        errors: &[String],
+    ) -> String {
+        let mut parts = Vec::new();
+        if !installed_on.is_empty() {
+            parts.push(match self.lang {
+                Language::Es => format!("'{server}' guardado en {}", installed_on.join(", ")),
+                Language::En => format!("'{server}' saved to {}", installed_on.join(", ")),
+            });
+        }
+        if !removed_from.is_empty() {
+            parts.push(match self.lang {
+                Language::Es => format!("quitado de {}", removed_from.join(", ")),
+                Language::En => format!("removed from {}", removed_from.join(", ")),
+            });
+        }
+        if !errors.is_empty() {
+            parts.push(match self.lang {
+                Language::Es => format!("errores: {}", errors.join(" | ")),
+                Language::En => format!("errors: {}", errors.join(" | ")),
+            });
+        }
+        if parts.is_empty() {
+            self.t("Sin cambios MCP.", "No MCP changes.").to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    pub fn mcp_removed_msg(&self, server: &str, agent: &str) -> String {
+        match self.lang {
+            Language::Es => format!("MCP '{server}' quitado de {agent} (backup .bak preservado)."),
+            Language::En => format!("MCP '{server}' removed from {agent} (.bak backup preserved)."),
+        }
+    }
+
+    pub fn mcp_search_done(&self, count: usize, warnings: &[String]) -> String {
+        let base = match self.lang {
+            Language::Es => format!("{count} MCP(s) encontrados en remoto"),
+            Language::En => format!("{count} remote MCP(s) found"),
+        };
+        if warnings.is_empty() {
+            base
+        } else {
+            format!("{base} · {}", warnings.join(" | "))
+        }
+    }
+
+    pub fn mcp_card_tooltip(&self, count: usize, agent: &str) -> String {
+        match self.lang {
+            Language::Es => format!("MCPs en {agent}: {count} · clic para gestionar"),
+            Language::En => format!("MCPs in {agent}: {count} · click to manage"),
+        }
+    }
+
+    pub fn mcp_required_note(&self, desc: &str) -> String {
+        if desc.trim().is_empty() {
+            self.t("Requerida", "Required").to_string()
+        } else {
+            format!("{desc} ({})", self.t("requerida", "required"))
         }
     }
 

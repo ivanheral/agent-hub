@@ -104,6 +104,8 @@ pub struct AppConfig {
     pub global_context_tokens: u64,
     #[serde(default = "default_true")]
     pub sync_context: bool,
+    #[serde(default)]
+    pub mcp_include_npm: bool,
     #[serde(default = "default_true")]
     pub auto_check_self_update: bool,
     #[serde(default)]
@@ -131,6 +133,7 @@ impl Default for AppConfig {
             launch_shell: LaunchShell::PowerShell,
             global_context_tokens: default_global_context(),
             sync_context: true,
+            mcp_include_npm: false,
             auto_check_self_update: true,
             language: None,
             theme: Theme::Light,
