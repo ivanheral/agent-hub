@@ -1,6 +1,6 @@
 [package]
 name = "agent-hub"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2024"
 description = "Lanzador multiplataforma en Rust para detectar, instalar, actualizar y lanzar agentes de IA en local con control de ventana de contexto."
 license = "MIT"
@@ -8,7 +8,6 @@ license = "MIT"
 [dependencies]
 eframe = "0.31"
 image = { version = "0.25", default-features = false, features = ["png"] }
-rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2.12", features = ["json"] }

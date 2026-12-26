@@ -17,12 +17,9 @@ pub enum Icon {
     Check,
     Code,
     Trash,
-    Sun,
-    Moon,
     Copy,
     Close,
     Plug,
-    Edit,
     Eye,
     EyeOff,
 }
@@ -262,41 +259,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
                 stroke,
             );
         }
-        Icon::Sun => {
-            painter.circle_stroke(c, r * 0.38, stroke);
-            for i in 0..8 {
-                let a = (i as f32) * (TAU / 8.0);
-                let p1 = Pos2::new(c.x + r * 0.62 * a.cos(), c.y + r * 0.62 * a.sin());
-                let p2 = Pos2::new(c.x + r * 0.88 * a.cos(), c.y + r * 0.88 * a.sin());
-                painter.line_segment([p1, p2], stroke);
-            }
-        }
-        Icon::Moon => {
-            let steps = 18;
-            let start = -1.1_f32;
-            let sweep = TAU * 0.68;
-            let mut pts = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let a = start + sweep * (i as f32 / steps as f32);
-                pts.push(Pos2::new(
-                    c.x + r * 0.72 * a.cos(),
-                    c.y + r * 0.72 * a.sin(),
-                ));
-            }
-            let inner_steps = 10;
-            let offset_c = Pos2::new(c.x + r * 0.3, c.y - r * 0.18);
-            let mut inner_pts = Vec::with_capacity(inner_steps + 1);
-            for i in (0..=inner_steps).rev() {
-                let t = i as f32 / inner_steps as f32;
-                let a = 0.6 + 2.6 * t;
-                inner_pts.push(Pos2::new(
-                    offset_c.x + r * 0.56 * a.cos(),
-                    offset_c.y + r * 0.56 * a.sin(),
-                ));
-            }
-            pts.extend(inner_pts);
-            painter.add(egui::Shape::line(pts, stroke));
-        }
         Icon::Copy => {
             let back = Rect::from_min_max(
                 Pos2::new(c.x - r * 0.68, c.y - r * 0.72),
@@ -369,17 +331,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
                 stroke,
             );
         }
-        Icon::Edit => {
-            let pts = vec![
-                Pos2::new(c.x - r * 0.68, c.y + r * 0.68),
-                Pos2::new(c.x - r * 0.55, c.y + r * 0.12),
-                Pos2::new(c.x + r * 0.38, c.y - r * 0.72),
-                Pos2::new(c.x + r * 0.74, c.y - r * 0.36),
-                Pos2::new(c.x - r * 0.14, c.y + r * 0.55),
-                Pos2::new(c.x - r * 0.68, c.y + r * 0.68),
-            ];
-            painter.add(egui::Shape::line(pts, stroke));
-        }
         Icon::Eye => {
             let steps = 12;
             let mut top = Vec::with_capacity(steps + 1);
@@ -441,11 +392,7 @@ pub fn icon_button(
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), sense);
-    let hover_bg = if ui.visuals().dark_mode {
-        Color32::from_rgb(42, 51, 68)
-    } else {
-        Color32::from_rgb(226, 232, 240)
-    };
+    let hover_bg = Color32::from_rgb(235, 235, 230);
     let bg = if let Some(active) = active_bg {
         active
     } else if resp.hovered() && enabled {
@@ -454,52 +401,20 @@ pub fn icon_button(
         Color32::TRANSPARENT
     };
     if bg != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
     }
-    let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.56));
-    let fg = if enabled {
+    let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.54));
+    let fg = if !enabled {
+        Color32::from_rgb(200, 200, 193)
+    } else if resp.hovered() && icon_color == Color32::from_rgb(122, 122, 115) {
+        Color32::from_rgb(17, 17, 16)
+    } else {
         icon_color
-    } else {
-        Color32::from_rgb(180, 190, 204)
     };
-    paint(ui.painter(), inner, icon, fg, 1.5);
-    resp
-}
-
-/// Botón cuadrado relleno solo con icono (para acciones principales compactas).
-pub fn filled_icon_button(
-    ui: &mut Ui,
-    icon: Icon,
-    box_size: f32,
-    fill: Color32,
-    fg: Color32,
-    stroke: Stroke,
-    enabled: bool,
-) -> Response {
-    let sense = if enabled {
-        Sense::click()
+    paint(ui.painter(), inner, icon, fg, 1.4);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), sense);
-    let effective_fill = if enabled && resp.hovered() {
-        brighten(fill, -14)
-    } else {
-        fill
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(6),
-        effective_fill,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.56));
-    paint(ui.painter(), inner, icon, fg, 1.55);
-    resp
-}
-
-fn brighten(c: Color32, delta: i16) -> Color32 {
-    let adj = |v: u8| -> u8 { (v as i16 + delta).clamp(0, 255) as u8 };
-    Color32::from_rgba_unmultiplied(adj(c.r()), adj(c.g()), adj(c.b()), c.a())
+        resp
+    }
 }

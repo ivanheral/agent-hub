@@ -34,13 +34,15 @@ fn main() -> eframe::Result<()> {
     let (cfg, cfg_warn) = AppConfig::load();
     let initial_size = cfg
         .window_size
-        .map(|[w, h]| [w.clamp(780.0, 2400.0), h.clamp(440.0, 1600.0)])
-        .unwrap_or([960.0, 780.0]);
+        .map(|[w, h]| [w.clamp(820.0, 2400.0), h.clamp(520.0, 1600.0)])
+        .unwrap_or([1040.0, 780.0]);
+
+    let title = "Agent Hub";
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Agent Hub")
+        .with_title(title)
         .with_inner_size(initial_size)
-        .with_min_inner_size([780.0, 440.0]);
+        .with_min_inner_size([820.0, 520.0]);
 
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
@@ -52,7 +54,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Agent Hub",
+        title,
         options,
         Box::new(move |cc| Ok(Box::new(AgentHubApp::new(cc, cfg, cfg_warn)))),
     )

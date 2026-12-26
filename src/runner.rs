@@ -1,5 +1,4 @@
 use crate::catalog::AgentSpec;
-use crate::config::LaunchShell;
 use crate::i18n::{ActionKey, Language, Strings};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,42 +65,27 @@ pub fn preview_command(
     context_tokens: u64,
     extra_args: &str,
     detected_exe: Option<&Path>,
-    launch_shell: LaunchShell,
 ) -> String {
-    let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
     match action {
         AgentAction::Install => spec.install_cmd().to_string(),
         AgentAction::Update => resolve_update_command(spec, detected_exe),
         AgentAction::Uninstall => resolve_uninstall_command(spec, detected_exe),
-        AgentAction::Launch => {
-            build_launch_command(spec, context_tokens, extra_args, detected_exe, use_cmd)
-        }
+        AgentAction::Launch => build_launch_command(spec, context_tokens, extra_args, detected_exe),
     }
 }
 
 /// Ejecuta la acción indicada abriendo una terminal visible del sistema operativo.
-#[allow(clippy::too_many_arguments)]
 pub fn run_action(
     spec: &AgentSpec,
     action: AgentAction,
     context_tokens: u64,
     extra_args: &str,
-    working_dir: &str,
     detected_exe: Option<&Path>,
-    launch_shell: LaunchShell,
     lang: Language,
 ) -> Result<RunOutcome, String> {
     let s = Strings::new(lang);
-    let dir = resolve_working_dir(working_dir);
-    let use_cmd = matches!(action, AgentAction::Launch) && launch_shell == LaunchShell::Cmd;
-    let command_line = preview_command(
-        spec,
-        action,
-        context_tokens,
-        extra_args,
-        detected_exe,
-        launch_shell,
-    );
+    let dir = resolve_home_dir();
+    let command_line = preview_command(spec, action, context_tokens, extra_args, detected_exe);
 
     let action_label = s.action_label(action.key());
     let banner = s.banner_text(action_label, &spec.name, context_tokens);
@@ -117,7 +101,6 @@ pub fn run_action(
         &command_line,
         &dir,
         context_tokens,
-        use_cmd,
         done_marker.as_deref(),
         lang,
     )?;
@@ -192,33 +175,22 @@ fn build_launch_command(
     context_tokens: u64,
     extra_args: &str,
     detected_exe: Option<&Path>,
-    use_cmd: bool,
 ) -> String {
     let base = if let Some(exe) = detected_exe {
         let mut parts = spec.launch_cmd.split_whitespace();
         let _first = parts.next();
         let rest: Vec<&str> = parts.collect();
-        let exe_str = exe.to_string_lossy();
-        if cfg!(windows) && use_cmd {
-            let quoted = format!("\"{}\"", exe_str.replace('"', "\"\""));
+        let quoted_exe = quote_for_shell(&exe.to_string_lossy());
+        if cfg!(windows) {
             if rest.is_empty() {
-                quoted
+                format!("& {quoted_exe}")
             } else {
-                format!("{quoted} {}", rest.join(" "))
+                format!("& {quoted_exe} {}", rest.join(" "))
             }
+        } else if rest.is_empty() {
+            quoted_exe
         } else {
-            let quoted_exe = quote_for_shell(&exe_str);
-            if cfg!(windows) {
-                if rest.is_empty() {
-                    format!("& {quoted_exe}")
-                } else {
-                    format!("& {quoted_exe} {}", rest.join(" "))
-                }
-            } else if rest.is_empty() {
-                quoted_exe
-            } else {
-                format!("{quoted_exe} {}", rest.join(" "))
-            }
+            format!("{quoted_exe} {}", rest.join(" "))
         }
     } else {
         spec.launch_cmd.clone()
@@ -233,11 +205,7 @@ fn build_launch_command(
     }
 }
 
-fn resolve_working_dir(raw: &str) -> String {
-    let candidate = Path::new(raw.trim());
-    if !raw.trim().is_empty() && candidate.is_dir() {
-        return candidate.to_string_lossy().into_owned();
-    }
+fn resolve_home_dir() -> String {
     dirs::home_dir()
         .or_else(|| std::env::current_dir().ok())
         .map(|p| p.to_string_lossy().into_owned())
@@ -250,24 +218,6 @@ fn quote_for_shell(value: &str) -> String {
     } else {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
-}
-
-/// Escapa metacaracteres de `cmd.exe` para mostrar texto literal de forma segura con `echo`.
-#[cfg(any(windows, test))]
-fn escape_cmd_echo(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 8);
-    for ch in value.chars() {
-        match ch {
-            '^' | '&' | '|' | '<' | '>' | '(' | ')' => {
-                out.push('^');
-                out.push(ch);
-            }
-            '%' => out.push_str("%%"),
-            '\r' | '\n' => out.push(' '),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 #[cfg(any(windows, test))]
@@ -319,43 +269,10 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
-    use_cmd: bool,
     done_marker: Option<&Path>,
     lang: Language,
 ) -> Result<(), String> {
     let s = Strings::new(lang);
-
-    if use_cmd {
-        let safe_banner = escape_cmd_echo(banner);
-        // No interpolamos `working_dir` en `cd /d`: lo fijamos mediante `current_dir` / `wt -d`.
-        let cmd_script = format!(
-            "set \"AGENT_HUB_CONTEXT_TOKENS={context_tokens}\" && \
-             set \"OLLAMA_CONTEXT_LENGTH={context_tokens}\" && \
-             set \"NUM_CTX={context_tokens}\" && \
-             set \"CLAUDE_CODE_MAX_CONTEXT_TOKENS={context_tokens}\" && \
-             echo {safe_banner} && \
-             echo. && \
-             {command_line}"
-        );
-
-        if which::which("wt").is_ok() {
-            Command::new("wt")
-                .args(["-d", working_dir, "cmd.exe", "/K", &cmd_script])
-                .current_dir(working_dir)
-                .spawn()
-                .map_err(|err| s.err_spawn_terminal("Windows Terminal (cmd)", &err.to_string()))?;
-            return Ok(());
-        }
-
-        Command::new("cmd.exe")
-            .args(["/K", &cmd_script])
-            .current_dir(working_dir)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-            .map_err(|err| s.err_spawn_terminal("cmd.exe", &err.to_string()))?;
-        return Ok(());
-    }
-
     let shell = preferred_powershell();
     let module_bootstrap = if shell == "powershell.exe" {
         "if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) { $env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue }\n"
@@ -442,7 +359,6 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
-    _use_cmd: bool,
     done_marker: Option<&Path>,
     lang: Language,
 ) -> Result<(), String> {
@@ -478,7 +394,6 @@ fn spawn_in_terminal(
     command_line: &str,
     working_dir: &str,
     context_tokens: u64,
-    _use_cmd: bool,
     done_marker: Option<&Path>,
     lang: Language,
 ) -> Result<(), String> {
@@ -522,11 +437,6 @@ fn spawn_in_terminal(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn escapes_cmd_echo_metacharacters() {
-        assert_eq!(escape_cmd_echo("a & b (c) | 100%"), "a ^& b ^(c^) ^| 100%%");
-    }
 
     #[test]
     fn read_done_marker_distinguishes_success_and_error() {

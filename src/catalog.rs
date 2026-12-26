@@ -90,8 +90,6 @@ pub struct AgentSpec {
     #[serde(default)]
     pub uninstall_unix: String,
     pub launch_cmd: String,
-    #[serde(default = "default_context_tokens")]
-    pub default_context: u64,
     #[serde(default = "default_context_note")]
     pub context_note: String,
     #[serde(default)]
@@ -100,10 +98,6 @@ pub struct AgentSpec {
 
 fn default_version_args() -> Vec<String> {
     vec!["--version".to_string()]
-}
-
-fn default_context_tokens() -> u64 {
-    DEFAULT_CONTEXT_TOKENS
 }
 
 fn default_context_note() -> String {
@@ -249,7 +243,6 @@ fn spec(
         update_unix: update_unix.to_string(),
         uninstall_unix: uninstall_unix.to_string(),
         launch_cmd: launch_cmd.to_string(),
-        default_context: DEFAULT_CONTEXT_TOKENS,
         context_note: context_note.to_string(),
         context_note_en: Some(context_note_en.to_string()),
     }
@@ -635,7 +628,6 @@ mod tests {
             assert!(ids.insert(agent.id.clone()), "ID duplicado: {}", agent.id);
             assert!(!agent.binaries.is_empty());
             assert!(agent.repo_url.starts_with("https://"));
-            assert_eq!(agent.default_context, DEFAULT_CONTEXT_TOKENS);
             assert!(
                 !agent.install_win.is_empty(),
                 "Falta install_win en {}",

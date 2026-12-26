@@ -1,9 +1,7 @@
 use crate::catalog::{
-    AgentCategory, AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
+    AgentSpec, CONTEXT_PRESETS, format_tokens, load_catalog, nearest_preset_index,
 };
-#[cfg(windows)]
-use crate::config::LaunchShell;
-use crate::config::{AppConfig, CategoryFilter, LayoutMode, SortMode, StatusFilter, Theme};
+use crate::config::AppConfig;
 use crate::context_sync::sync_agent_context;
 use crate::detector::{AgentStatus, scan_catalog};
 use crate::i18n::{Language, Strings};
@@ -17,44 +15,16 @@ use crate::updater::{UpdateState, check_self_update, check_update};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Key, Layout, Margin, RichText, Stroke, Vec2,
 };
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const PENDING_ACTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-const TWO_COL_MIN_WIDTH: f32 = 980.0;
+const TWO_COL_MIN_WIDTH: f32 = 960.0;
 const SELF_RELEASES_URL: &str = "https://github.com/ivanheral/agent-hub/releases/latest";
-
-fn category_filter_label(cat: CategoryFilter, s: &Strings) -> &'static str {
-    match cat {
-        CategoryFilter::All => s.category_all(),
-        CategoryFilter::CodingCli => "Coding CLI",
-        CategoryFilter::PersonalGateway => "Personal",
-        CategoryFilter::Autonomous => s.category_autonomous(),
-    }
-}
-
-fn category_filter_matches(filter: CategoryFilter, cat: AgentCategory) -> bool {
-    match filter {
-        CategoryFilter::All => true,
-        CategoryFilter::CodingCli => cat == AgentCategory::CodingCli,
-        CategoryFilter::PersonalGateway => cat == AgentCategory::PersonalGateway,
-        CategoryFilter::Autonomous => cat == AgentCategory::Autonomous,
-    }
-}
-
-fn sort_mode_label(mode: SortMode, s: &Strings) -> &'static str {
-    match mode {
-        SortMode::Catalog => s.sort_catalog(),
-        SortMode::InstalledFirst => s.sort_installed(),
-        SortMode::OutdatedFirst => s.sort_outdated(),
-        SortMode::NameAsc => s.sort_name(),
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -63,6 +33,7 @@ enum ActiveTab {
 }
 
 struct PendingAction {
+    agent_id: String,
     agent_name: String,
     action: AgentAction,
     marker: PathBuf,
@@ -76,12 +47,12 @@ pub struct AgentHubApp {
     logos: LogoCache,
     config: AppConfig,
     lang: Language,
-    applied_theme: Option<Theme>,
+    theme_applied: bool,
     active_tab: ActiveTab,
     mcp: McpState,
     search: String,
     focus_search: bool,
-    show_options_panel: bool,
+    only_outdated: bool,
     expanded_advanced: HashSet<String>,
     confirm_uninstall: Option<usize>,
     pending_actions: Vec<PendingAction>,
@@ -119,12 +90,12 @@ impl AgentHubApp {
             logos: LogoCache::default(),
             config,
             lang,
-            applied_theme: None,
+            theme_applied: false,
             active_tab: ActiveTab::Agents,
             mcp: McpState::default(),
             search: String::new(),
             focus_search: false,
-            show_options_panel: false,
+            only_outdated: false,
             expanded_advanced: HashSet::new(),
             confirm_uninstall: None,
             pending_actions: Vec::new(),
@@ -146,44 +117,38 @@ impl AgentHubApp {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        let theme = self.config.theme;
-        if self.applied_theme == Some(theme) {
+        if self.theme_applied {
             return;
         }
-        self.applied_theme = Some(theme);
-        let p = Palette::for_theme(theme);
+        self.theme_applied = true;
+        let p = Palette::light();
 
-        let mut visuals = match theme {
-            Theme::Light => egui::Visuals::light(),
-            Theme::Dark => egui::Visuals::dark(),
-        };
+        let mut visuals = egui::Visuals::light();
         visuals.panel_fill = p.canvas;
         visuals.window_fill = p.card_bg;
-        visuals.extreme_bg_color = match theme {
-            Theme::Light => Color32::WHITE,
-            Theme::Dark => Color32::from_rgb(11, 14, 20),
-        };
+        visuals.extreme_bg_color = p.input_bg;
         visuals.widgets.noninteractive.bg_fill = p.card_bg;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.bar_border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
         visuals.widgets.inactive.bg_fill = p.surface_subtle;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.surface_subtle_border);
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.pill_idle_fg);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
         visuals.widgets.hovered.bg_fill = p.surface_hover;
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.input_border);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
         visuals.widgets.active.bg_fill = p.surface_hover;
-        visuals.widgets.active.corner_radius = CornerRadius::same(6);
-        visuals.selection.bg_fill = p.accent_blue;
+        visuals.widgets.active.corner_radius = CornerRadius::same(5);
+        visuals.selection.bg_fill = p.active_neutral_bg;
         visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
 
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.style()).clone();
-        style.spacing.item_spacing = Vec2::new(6.0, 4.0);
-        style.spacing.button_padding = Vec2::new(7.0, 3.0);
-        style.spacing.interact_size.y = 18.0;
-        style.spacing.slider_width = 110.0;
+        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        style.spacing.button_padding = Vec2::new(9.0, 4.0);
+        style.spacing.interact_size.y = 22.0;
+        style.spacing.slider_width = 180.0;
         ctx.set_style(style);
     }
 
@@ -193,9 +158,18 @@ impl AgentHubApp {
         self.logos.clear();
         if let Some(w) = warn {
             self.feedback = Some((w, true));
+        } else {
+            self.feedback = Some((Strings::new(self.lang).scanning().to_string(), false));
         }
         self.start_scan(force_updates);
         self.mcp.start_scan(self.lang);
+        if self.active_tab == ActiveTab::Mcps
+            && self.mcp.sub_tab == McpSubTab::Discover
+            && !self.mcp.searching
+        {
+            self.mcp
+                .start_remote_search(self.config.mcp_include_npm, force_updates);
+        }
         self.start_self_update_check(force_updates);
     }
 
@@ -431,8 +405,6 @@ impl AgentHubApp {
                 self.confirm_uninstall = None;
             } else if !self.search.is_empty() {
                 self.search.clear();
-            } else if self.show_options_panel {
-                self.show_options_panel = false;
             }
         }
     }
@@ -468,43 +440,6 @@ impl AgentHubApp {
         if let Err(err) = open::that(target) {
             let s = Strings::new(self.lang);
             self.feedback = Some((s.err_open(target, &err.to_string()), true));
-        }
-    }
-
-    fn pick_working_dir(&mut self) {
-        let s = Strings::new(self.lang);
-        let mut dialog = rfd::FileDialog::new();
-        let current = Path::new(&self.config.working_dir);
-        if current.is_dir() {
-            dialog = dialog.set_directory(current);
-        }
-        if let Some(folder) = dialog.pick_folder() {
-            self.config.working_dir = folder.to_string_lossy().into_owned();
-            self.config_dirty = true;
-            self.feedback = Some((s.cwd_selected(&self.config.working_dir), false));
-        }
-    }
-
-    fn open_custom_agents_file(&mut self) {
-        let s = Strings::new(self.lang);
-        let Some(path) = AppConfig::custom_agents_path() else {
-            return;
-        };
-        if !path.exists() {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let template = "[\n  {\n    \"id\": \"ejemplo-agente\",\n    \"name\": \"Ejemplo\",\n    \"description\": \"Agente personalizado\",\n    \"description_en\": \"Custom agent\",\n    \"category\": \"CodingCli\",\n    \"binaries\": [\"ejemplo\"],\n    \"repo_url\": \"https://github.com/user/repo\",\n    \"icon\": \"\",\n    \"install_win\": \"npm install -g ejemplo\",\n    \"update_win\": \"npm install -g ejemplo@latest\",\n    \"uninstall_win\": \"npm uninstall -g ejemplo\",\n    \"install_unix\": \"npm install -g ejemplo\",\n    \"update_unix\": \"npm install -g ejemplo@latest\",\n    \"uninstall_unix\": \"npm uninstall -g ejemplo\",\n    \"launch_cmd\": \"ejemplo\"\n  }\n]\n";
-            if let Err(err) = fs::write(&path, template) {
-                self.feedback = Some((err.to_string(), true));
-                return;
-            }
-        }
-        let display = path.display().to_string();
-        if let Err(err) = open::that(&path) {
-            self.feedback = Some((s.err_open(&display, &err.to_string()), true));
-        } else {
-            self.feedback = Some((s.editing_agents_json(&display), false));
         }
     }
 
@@ -546,14 +481,13 @@ impl AgentHubApp {
             action,
             context_tokens,
             &extra_args,
-            &self.config.working_dir,
             detected_exe,
-            self.config.launch_shell,
             self.lang,
         ) {
             Ok(outcome) => {
                 if let Some(marker) = outcome.done_marker {
                     self.pending_actions.push(PendingAction {
+                        agent_id: spec.id,
                         agent_name: spec.name,
                         action,
                         marker,
@@ -599,20 +533,12 @@ impl AgentHubApp {
             .iter()
             .enumerate()
             .filter_map(|(idx, spec)| {
-                if !category_filter_matches(self.config.last_category_filter, spec.category) {
-                    return None;
-                }
-                let installed = self.statuses.get(&spec.id).is_some_and(|st| st.installed);
                 let outdated = matches!(
                     self.updates.get(&spec.id),
                     Some(UpdateState::Outdated { .. })
                 );
-                match self.config.last_status_filter {
-                    StatusFilter::All => {}
-                    StatusFilter::Installed if !installed => return None,
-                    StatusFilter::Outdated if !outdated => return None,
-                    StatusFilter::Missing if installed => return None,
-                    _ => {}
+                if self.only_outdated && !outdated {
+                    return None;
                 }
                 if !query.is_empty() {
                     let desc = spec.localized_description(self.lang).to_ascii_lowercase();
@@ -627,45 +553,18 @@ impl AgentHubApp {
             })
             .collect();
 
-        match self.config.sort_mode {
-            SortMode::Catalog => {}
-            SortMode::NameAsc => {
-                indices.sort_by(|&a, &b| {
-                    self.catalog[a]
-                        .name
-                        .to_ascii_lowercase()
-                        .cmp(&self.catalog[b].name.to_ascii_lowercase())
-                });
-            }
-            SortMode::InstalledFirst => {
-                indices.sort_by(|&a, &b| {
-                    let ia = self
-                        .statuses
-                        .get(&self.catalog[a].id)
-                        .is_some_and(|st| st.installed);
-                    let ib = self
-                        .statuses
-                        .get(&self.catalog[b].id)
-                        .is_some_and(|st| st.installed);
-                    ib.cmp(&ia).then_with(|| Ordering::Equal)
-                });
-            }
-            SortMode::OutdatedFirst => {
-                indices.sort_by(|&a, &b| {
-                    let score = |idx: usize| -> u8 {
-                        let id = &self.catalog[idx].id;
-                        if matches!(self.updates.get(id), Some(UpdateState::Outdated { .. })) {
-                            2
-                        } else if self.statuses.get(id).is_some_and(|st| st.installed) {
-                            1
-                        } else {
-                            0
-                        }
-                    };
-                    score(b).cmp(&score(a))
-                });
-            }
-        }
+        // Ordena por instalados primero y luego por número de MCPs (descendente).
+        indices.sort_by(|&a, &b| {
+            let ida = &self.catalog[a].id;
+            let idb = &self.catalog[b].id;
+            let ia = self.statuses.get(ida).is_some_and(|st| st.installed);
+            let ib = self.statuses.get(idb).is_some_and(|st| st.installed);
+            ib.cmp(&ia).then_with(|| {
+                let ma = self.mcp.count_for_agent(ida);
+                let mb = self.mcp.count_for_agent(idb);
+                mb.cmp(&ma)
+            })
+        });
 
         indices
     }
@@ -673,151 +572,80 @@ impl AgentHubApp {
     fn render_toolbar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let s = Strings::new(self.lang);
         let total = self.catalog.len();
-        let installed_count = self.statuses.values().filter(|st| st.installed).count();
         let outdated_count = self
             .updates
             .values()
             .filter(|u| matches!(u, UpdateState::Outdated { .. }))
             .count();
-        let missing_count = total.saturating_sub(installed_count);
         let busy = self.scanning
             || self.pending_update_checks > 0
             || self.mcp.scanning
             || self.mcp.searching;
         let mcp_total = self.mcp.total_installed();
 
-        // Fila 1: Marca + selector Agentes/MCPs + filtros de estado a la izquierda, controles globales a la derecha
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+        let feedback_snapshot = self.feedback.clone();
+        let mut open_self_release = false;
 
-            ui_icons::inline_icon(ui, Icon::Hub, 16.0, p.ctx_value, 1.6);
-            ui.label(
+        // Nivel 1: Masthead minimalista con tabs editoriales subrayadas
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 4.0);
+
+            ui_icons::inline_icon(ui, Icon::Hub, 17.0, p.text_primary, 1.7);
+            let title_resp = ui.label(
                 RichText::new("Agent Hub")
-                    .font(FontId::proportional(14.0))
+                    .font(FontId::proportional(14.8))
                     .strong()
                     .color(p.text_primary),
             );
+            if let Some((ref msg, is_err)) = feedback_snapshot {
+                title_resp.on_hover_text(msg);
+                if is_err {
+                    let (dr, dresp) =
+                        ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dr.center(), 3.2, p.accent_red);
+                    dresp.on_hover_text(msg);
+                }
+            }
 
-            ui.add_space(2.0);
+            let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 16.0), egui::Sense::hover());
+            ui.painter().line_segment(
+                [sep_rect.center_top(), sep_rect.center_bottom()],
+                Stroke::new(1.0_f32, p.bar_border),
+            );
 
-            if filter_pill(
+            let agents_tab_label = format!("{}  {total}", s.tab_agents());
+            let mcp_tab_label = if mcp_total > 0 {
+                format!("{}  {mcp_total}", s.tab_mcps())
+            } else {
+                s.tab_mcps().to_string()
+            };
+            if seg_button(
                 ui,
-                s.tab_agents(),
+                &agents_tab_label,
                 self.active_tab == ActiveTab::Agents,
-                p.accent_blue,
-                Color32::WHITE,
                 p,
             )
             .clicked()
             {
                 self.active_tab = ActiveTab::Agents;
             }
-            let mcp_tab_label = if mcp_total > 0 {
-                format!("{} {mcp_total}", s.tab_mcps())
-            } else {
-                s.tab_mcps().to_string()
-            };
-            if filter_pill(
-                ui,
-                &mcp_tab_label,
-                self.active_tab == ActiveTab::Mcps,
-                p.accent_purple,
-                Color32::WHITE,
-                p,
-            )
-            .clicked()
-            {
+            if seg_button(ui, &mcp_tab_label, self.active_tab == ActiveTab::Mcps, p).clicked() {
                 self.active_tab = ActiveTab::Mcps;
             }
 
-            if self.active_tab == ActiveTab::Agents {
-                ui.add_space(2.0);
-
-                if filter_pill(
-                    ui,
-                    &s.filter_all(total),
-                    self.config.last_status_filter == StatusFilter::All,
-                    p.active_neutral_bg,
-                    p.active_neutral_fg,
-                    p,
-                )
-                .clicked()
-                {
-                    self.config.last_status_filter = StatusFilter::All;
-                    self.config_dirty = true;
-                }
-                if filter_pill(
-                    ui,
-                    &s.filter_installed(installed_count),
-                    self.config.last_status_filter == StatusFilter::Installed,
-                    p.accent_green,
-                    Color32::WHITE,
-                    p,
-                )
-                .clicked()
-                {
-                    self.config.last_status_filter = StatusFilter::Installed;
-                    self.config_dirty = true;
-                }
-                if (outdated_count > 0 || self.config.last_status_filter == StatusFilter::Outdated)
-                    && filter_pill(
-                        ui,
-                        &s.filter_updates(outdated_count),
-                        self.config.last_status_filter == StatusFilter::Outdated,
-                        p.accent_orange,
-                        Color32::WHITE,
-                        p,
-                    )
-                    .on_hover_text(s.tip_filter_updates())
-                    .clicked()
-                {
-                    self.config.last_status_filter = StatusFilter::Outdated;
-                    self.config_dirty = true;
-                }
-                if filter_pill(
-                    ui,
-                    &s.filter_missing(missing_count),
-                    self.config.last_status_filter == StatusFilter::Missing,
-                    p.filter_missing_bg,
-                    Color32::WHITE,
-                    p,
-                )
-                .clicked()
-                {
-                    self.config.last_status_filter = StatusFilter::Missing;
-                    self.config_dirty = true;
-                }
-
-                if outdated_count >= 2
-                    && filter_pill(
-                        ui,
-                        &s.update_all(outdated_count),
-                        true,
-                        p.accent_orange,
-                        Color32::WHITE,
-                        p,
-                    )
-                    .on_hover_text(s.tip_update_all())
-                    .clicked()
-                {
-                    self.update_all_outdated();
-                }
-            }
-
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
 
                 if busy {
-                    ui.add_sized([24.0, 24.0], egui::Spinner::new().size(13.0))
+                    ui.add_sized([26.0, 26.0], egui::Spinner::new().size(13.0))
                         .on_hover_text(s.tip_scanning());
-                } else if ui_icons::icon_button(ui, Icon::Refresh, 24.0, p.icon_fg, None, true)
+                } else if ui_icons::icon_button(ui, Icon::Refresh, 26.0, p.icon_fg, None, true)
                     .on_hover_text(s.tip_refresh())
                     .clicked()
                 {
                     self.reload_and_scan(true);
                 }
 
-                // Selector de idioma rápido
                 let next_lang = match self.lang {
                     Language::Es => Language::En,
                     Language::En => Language::Es,
@@ -843,119 +671,129 @@ impl AgentHubApp {
                     self.config_dirty = true;
                 }
 
-                // Selector de tema claro / oscuro
-                let (theme_icon, theme_tip) = match self.config.theme {
-                    Theme::Light => (Icon::Moon, s.tip_theme_dark()),
-                    Theme::Dark => (Icon::Sun, s.tip_theme_light()),
-                };
-                if ui_icons::icon_button(ui, theme_icon, 24.0, p.icon_fg, None, true)
-                    .on_hover_text(theme_tip)
+                if let Some(latest) = self.self_update_latest.clone()
+                    && filter_pill(
+                        ui,
+                        &s.self_update_available(&latest),
+                        true,
+                        p.accent_orange,
+                        Color32::WHITE,
+                        p,
+                    )
+                    .on_hover_text(s.tip_self_update(&latest))
                     .clicked()
                 {
-                    self.config.theme = match self.config.theme {
-                        Theme::Light => Theme::Dark,
-                        Theme::Dark => Theme::Light,
-                    };
-                    self.config_dirty = true;
-                }
-
-                let folder_active = self.show_options_panel.then_some(p.icon_active_bg);
-                if ui_icons::icon_button(
-                    ui,
-                    Icon::Folder,
-                    24.0,
-                    if self.show_options_panel {
-                        p.ctx_value
-                    } else {
-                        p.icon_fg
-                    },
-                    folder_active,
-                    true,
-                )
-                .on_hover_text(s.tip_folder(&self.config.working_dir))
-                .clicked()
-                {
-                    self.show_options_panel = !self.show_options_panel;
+                    open_self_release = true;
                 }
             });
         });
+        if open_self_release {
+            self.open_target(SELF_RELEASES_URL);
+        }
 
-        // Fila 2: Slider CTX global + búsqueda + categoría + orden (solo en la pestaña Agentes)
+        // Nivel 2 único: rail técnico de contexto + updates (si hay) + buscador
         if self.active_tab == ActiveTab::Agents {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            ui.add_space(6.0);
+            let divider_y = ui.cursor().top();
+            let row_rect = ui.max_rect();
+            ui.painter().line_segment(
+                [
+                    egui::Pos2::new(row_rect.left(), divider_y),
+                    egui::Pos2::new(row_rect.right(), divider_y),
+                ],
+                Stroke::new(1.0_f32, p.surface_subtle),
+            );
+            ui.add_space(6.0);
 
-                let mut preset_idx = nearest_preset_index(self.config.global_context_tokens);
-                let selected_tokens = CONTEXT_PRESETS[preset_idx];
-                egui::Frame::new()
-                    .fill(p.ctx_bg)
-                    .stroke(Stroke::new(1.0_f32, p.ctx_border))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(7, 2))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.label(
-                                RichText::new("CTX")
-                                    .size(9.8)
-                                    .monospace()
-                                    .strong()
-                                    .color(p.ctx_label),
-                            )
-                            .on_hover_text(s.tip_ctx_label());
+            let mut preset_idx = nearest_preset_index(self.config.global_context_tokens);
+            let selected_tokens = CONTEXT_PRESETS[preset_idx];
+            let show_updates_filter = outdated_count > 0 || self.only_outdated;
+            let updates_w = if outdated_count >= 2 {
+                172.0
+            } else if show_updates_filter {
+                80.0
+            } else {
+                0.0
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(
+                    RichText::new("CTX")
+                        .size(10.0)
+                        .monospace()
+                        .strong()
+                        .color(p.ctx_label),
+                )
+                .on_hover_text(s.tip_ctx_label());
 
-                            ui.spacing_mut().slider_width = 104.0;
-                            let slider =
-                                egui::Slider::new(&mut preset_idx, 0..=(CONTEXT_PRESETS.len() - 1))
-                                    .show_value(false)
-                                    .trailing_fill(true);
-                            if ui.add(slider).on_hover_text(s.tip_ctx_slider()).changed() {
-                                let next = CONTEXT_PRESETS[preset_idx];
-                                self.config.global_context_tokens = next;
-                                self.config_dirty = true;
-                                self.feedback =
-                                    Some((s.global_ctx_changed(&format_tokens(next), next), false));
-                            }
+                let rail_w = (ui.available_width() - (296.0 + updates_w)).clamp(140.0, 420.0);
+                if context_step_rail(ui, &mut preset_idx, rail_w, p)
+                    .on_hover_text(format!("{}\n{}", s.tip_ctx_label(), s.tip_ctx_slider()))
+                    .changed()
+                {
+                    let next = CONTEXT_PRESETS[preset_idx];
+                    self.config.global_context_tokens = next;
+                    self.config_dirty = true;
+                    self.feedback = Some((s.global_ctx_changed(&format_tokens(next), next), false));
+                }
 
-                            ui.add_sized(
-                                [34.0, 16.0],
-                                egui::Label::new(
-                                    RichText::new(format_tokens(selected_tokens))
-                                        .size(10.8)
-                                        .monospace()
-                                        .strong()
-                                        .color(p.ctx_value),
-                                ),
-                            )
-                            .on_hover_text(format!("{selected_tokens} tokens"));
-                        });
-                    });
+                ui.add_sized(
+                    [42.0, 18.0],
+                    egui::Label::new(
+                        RichText::new(format_tokens(selected_tokens))
+                            .size(12.0)
+                            .monospace()
+                            .strong()
+                            .color(p.ctx_value),
+                    ),
+                )
+                .on_hover_text(format!("{selected_tokens} tokens"));
+
+                if show_updates_filter
+                    && filter_pill(
+                        ui,
+                        &s.filter_updates(outdated_count),
+                        self.only_outdated,
+                        p.accent_orange,
+                        Color32::WHITE,
+                        p,
+                    )
+                    .on_hover_text(s.tip_filter_updates())
+                    .clicked()
+                {
+                    self.only_outdated = !self.only_outdated;
+                }
+
+                if outdated_count >= 2
+                    && filter_pill(
+                        ui,
+                        &s.update_all(outdated_count),
+                        true,
+                        p.accent_orange,
+                        Color32::WHITE,
+                        p,
+                    )
+                    .on_hover_text(s.tip_update_all())
+                    .clicked()
+                {
+                    self.update_all_outdated();
+                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-
-                    // Buscador con botón limpiar
                     egui::Frame::new()
-                        .fill(p.surface_subtle)
-                        .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(6, 2))
+                        .fill(p.input_bg)
+                        .stroke(Stroke::new(1.0_f32, p.input_border))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                ui_icons::inline_icon(
-                                    ui,
-                                    Icon::Search,
-                                    11.5,
-                                    p.text_secondary,
-                                    1.5,
-                                );
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui_icons::inline_icon(ui, Icon::Search, 11.5, p.text_muted, 1.4);
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.search)
                                         .frame(false)
                                         .hint_text(s.search_hint())
-                                        .desired_width(126.0),
+                                        .desired_width(166.0),
                                 );
                                 if self.focus_search {
                                     resp.request_focus();
@@ -976,199 +814,7 @@ impl AgentHubApp {
                                 }
                             });
                         });
-
-                    // Combo de ordenación
-                    let prev_sort = self.config.sort_mode;
-                    egui::ComboBox::from_id_salt("sort_combo")
-                        .selected_text(
-                            RichText::new(sort_mode_label(self.config.sort_mode, &s))
-                                .size(10.6)
-                                .color(p.pill_idle_fg),
-                        )
-                        .width(74.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.config.sort_mode,
-                                SortMode::Catalog,
-                                s.sort_catalog(),
-                            );
-                            ui.selectable_value(
-                                &mut self.config.sort_mode,
-                                SortMode::InstalledFirst,
-                                s.sort_installed(),
-                            );
-                            ui.selectable_value(
-                                &mut self.config.sort_mode,
-                                SortMode::OutdatedFirst,
-                                s.sort_outdated(),
-                            );
-                            ui.selectable_value(
-                                &mut self.config.sort_mode,
-                                SortMode::NameAsc,
-                                s.sort_name(),
-                            );
-                        })
-                        .response
-                        .on_hover_text(s.tip_sort());
-                    if self.config.sort_mode != prev_sort {
-                        self.config_dirty = true;
-                    }
-
-                    // Combo de categoría
-                    let prev_cat = self.config.last_category_filter;
-                    egui::ComboBox::from_id_salt("category_combo")
-                        .selected_text(
-                            RichText::new(category_filter_label(
-                                self.config.last_category_filter,
-                                &s,
-                            ))
-                            .size(10.6)
-                            .color(p.pill_idle_fg),
-                        )
-                        .width(86.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.config.last_category_filter,
-                                CategoryFilter::All,
-                                s.category_all(),
-                            );
-                            ui.selectable_value(
-                                &mut self.config.last_category_filter,
-                                CategoryFilter::CodingCli,
-                                "Coding CLI",
-                            );
-                            ui.selectable_value(
-                                &mut self.config.last_category_filter,
-                                CategoryFilter::PersonalGateway,
-                                "Personal",
-                            );
-                            ui.selectable_value(
-                                &mut self.config.last_category_filter,
-                                CategoryFilter::Autonomous,
-                                s.category_autonomous(),
-                            );
-                        });
-                    if self.config.last_category_filter != prev_cat {
-                        self.config_dirty = true;
-                    }
                 });
-            });
-        }
-
-        if self.show_options_panel {
-            ui.add_space(5.0);
-            ui.separator();
-            ui.add_space(4.0);
-
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui_icons::inline_icon(ui, Icon::Folder, 12.0, p.text_secondary, 1.4);
-
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.config.working_dir)
-                        .desired_width((ui.available_width() - 200.0).max(150.0))
-                        .hint_text(s.cwd_hint()),
-                );
-                if resp.changed() {
-                    self.config_dirty = true;
-                }
-
-                if ui
-                    .small_button(s.browse())
-                    .on_hover_text(s.tip_browse())
-                    .clicked()
-                {
-                    self.pick_working_dir();
-                }
-
-                if ui
-                    .small_button("agents.json")
-                    .on_hover_text(s.tip_agents_json())
-                    .clicked()
-                {
-                    self.open_custom_agents_file();
-                }
-            });
-
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-
-                #[cfg(windows)]
-                {
-                    ui.label(
-                        RichText::new(s.launch_in())
-                            .size(10.5)
-                            .color(p.text_secondary),
-                    );
-                    if filter_pill(
-                        ui,
-                        LaunchShell::PowerShell.label(),
-                        self.config.launch_shell == LaunchShell::PowerShell,
-                        p.accent_blue,
-                        Color32::WHITE,
-                        p,
-                    )
-                    .on_hover_text(s.tip_pwsh())
-                    .clicked()
-                    {
-                        self.config.launch_shell = LaunchShell::PowerShell;
-                        self.config_dirty = true;
-                    }
-                    if filter_pill(
-                        ui,
-                        LaunchShell::Cmd.label(),
-                        self.config.launch_shell == LaunchShell::Cmd,
-                        p.accent_blue,
-                        Color32::WHITE,
-                        p,
-                    )
-                    .on_hover_text(s.tip_cmd())
-                    .clicked()
-                    {
-                        self.config.launch_shell = LaunchShell::Cmd;
-                        self.config_dirty = true;
-                    }
-                    ui.separator();
-                }
-
-                ui.label(
-                    RichText::new(s.layout_label())
-                        .size(10.5)
-                        .color(p.text_secondary),
-                )
-                .on_hover_text(s.tip_layout());
-                for (mode, label) in [
-                    (LayoutMode::Auto, s.layout_auto()),
-                    (LayoutMode::OneColumn, s.layout_one()),
-                    (LayoutMode::TwoColumns, s.layout_two()),
-                ] {
-                    if filter_pill(
-                        ui,
-                        label,
-                        self.config.layout_mode == mode,
-                        p.active_neutral_bg,
-                        p.active_neutral_fg,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        self.config.layout_mode = mode;
-                        self.config_dirty = true;
-                    }
-                }
-
-                ui.separator();
-
-                let mut sync_ctx = self.config.sync_context;
-                if ui
-                    .checkbox(&mut sync_ctx, RichText::new(s.sync_ctx_label()).size(10.5))
-                    .on_hover_text(s.tip_sync_ctx())
-                    .changed()
-                {
-                    self.config.sync_context = sync_ctx;
-                    self.config_dirty = true;
-                }
             });
         }
     }
@@ -1193,10 +839,9 @@ impl AgentHubApp {
             .to_string();
         let spec_icon = self.catalog[idx].icon.clone();
         let spec_repo_url = self.catalog[idx].repo_url.clone();
-        let spec_web_url = self.catalog[idx]
-            .website_url
-            .clone()
-            .unwrap_or_else(|| spec_repo_url.clone());
+        let spec_web_url = self.catalog[idx].website_url.clone().filter(|w| {
+            !w.trim().is_empty() && w.trim_end_matches('/') != spec_repo_url.trim_end_matches('/')
+        });
         let install_cmd = self.catalog[idx].install_cmd().to_string();
         let update_cmd = self.catalog[idx].update_cmd().to_string();
         let uninstall_cmd = self.catalog[idx].uninstall_cmd().to_string();
@@ -1223,7 +868,6 @@ impl AgentHubApp {
             global_ctx,
             &extra_args_str,
             detected_exe.as_deref(),
-            self.config.launch_shell,
         );
 
         let border_color = if is_outdated {
@@ -1235,16 +879,22 @@ impl AgentHubApp {
         };
         let bg_color = if is_outdated {
             p.card_outdated_bg
-        } else if installed {
-            p.card_installed_bg
         } else {
             p.card_bg
         };
+        let is_pending = self.pending_actions.iter().any(|pa| pa.agent_id == spec_id);
+        let dot_color = if is_pending || is_outdated {
+            p.accent_orange
+        } else if installed {
+            p.accent_green_dot
+        } else {
+            p.dot_missing
+        };
 
-        let pad_x: i8 = 9;
-        let pad_y: i8 = 5;
-        let inner_w = (card_w - (pad_x as f32 * 2.0) - 2.0).max(200.0);
-        let logo_size = 24.0_f32;
+        let pad_x: i8 = 12;
+        let pad_y: i8 = 7;
+        let inner_w = (card_w - (pad_x as f32 * 2.0) - 2.0).max(240.0);
+        let logo_size = 22.0_f32;
 
         let mut open_url: Option<String> = None;
         let mut open_mcp = false;
@@ -1253,73 +903,44 @@ impl AgentHubApp {
         let mut ask_uninstall = false;
         let agent_has_mcp = supports_mcp(&spec_id);
         let agent_mcp_count = self.mcp.count_for_agent(&spec_id);
+        let is_expanded = self.expanded_advanced.contains(&spec_id);
 
         ui.allocate_ui_with_layout(Vec2::new(card_w, 0.0), Layout::top_down(Align::Min), |ui| {
             egui::Frame::new()
                 .fill(bg_color)
                 .stroke(Stroke::new(1.0_f32, border_color))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(5))
                 .inner_margin(Margin::symmetric(pad_x, pad_y))
                 .show(ui, |ui| {
                     ui.set_min_width(inner_w);
                     ui.set_max_width(inner_w);
 
+                    // Fila única compacta: logo + nombre + estado + acciones esenciales
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = 7.0;
 
                         let texture_id = self
                             .logos
                             .get(ctx, &spec_id, spec_icon.as_deref())
                             .map(|t| t.id());
-                        egui::Frame::new()
-                            .fill(p.logo_bg)
-                            .stroke(Stroke::new(1.0_f32, p.logo_border))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::same(1))
-                            .show(ui, |ui| {
-                                if let Some(tid) = texture_id {
-                                    ui.add(
-                                        egui::Image::new((tid, Vec2::splat(logo_size)))
-                                            .corner_radius(CornerRadius::same(5)),
-                                    );
-                                } else {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        Vec2::splat(logo_size),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().text(
-                                        rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        spec_name
-                                            .chars()
-                                            .next()
-                                            .unwrap_or('?')
-                                            .to_ascii_uppercase(),
-                                        FontId::proportional(13.0),
-                                        p.text_primary,
-                                    );
-                                }
-                            });
-
-                        let dot_color = if is_outdated {
-                            p.accent_orange
-                        } else if installed {
-                            p.accent_green_dot
+                        if let Some(tid) = texture_id {
+                            ui.add(
+                                egui::Image::new((tid, Vec2::splat(logo_size)))
+                                    .corner_radius(CornerRadius::same(4)),
+                            );
                         } else {
-                            p.dot_missing
-                        };
-                        let dot_tip = if is_outdated {
-                            s.dot_outdated()
-                        } else if installed {
-                            s.dot_installed()
-                        } else {
-                            s.dot_missing()
-                        };
-                        let (dot_rect, dot_resp) =
-                            ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(dot_rect.center(), 3.1, dot_color);
-                        dot_resp.on_hover_text(dot_tip);
+                            let (rect, _) = ui
+                                .allocate_exact_size(Vec2::splat(logo_size), egui::Sense::hover());
+                            ui.painter()
+                                .rect_filled(rect, CornerRadius::same(4), p.surface_subtle);
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                spec_name.chars().next().unwrap_or('?').to_ascii_uppercase(),
+                                FontId::proportional(11.5),
+                                p.text_primary,
+                            );
+                        }
 
                         ui.label(
                             RichText::new(&spec_name)
@@ -1334,203 +955,146 @@ impl AgentHubApp {
                             spec_ctx_note
                         ));
 
-                        if installed {
+                        let (dr, _) =
+                            ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dr.center(), 2.8, dot_color);
+
+                        if is_pending {
+                            ui.add(egui::Spinner::new().size(9.0));
+                            ui.label(
+                                RichText::new(s.action_in_terminal())
+                                    .size(9.5)
+                                    .monospace()
+                                    .strong()
+                                    .color(p.accent_orange),
+                            );
+                        } else if is_outdated {
+                            if let Some(UpdateState::Outdated { latest }) = &update_state {
+                                ui.label(
+                                    RichText::new(format!("→ {latest}"))
+                                        .size(9.6)
+                                        .monospace()
+                                        .strong()
+                                        .color(p.accent_orange),
+                                )
+                                .on_hover_text(
+                                    version
+                                        .as_deref()
+                                        .map(|v| format!("{v} → {latest}"))
+                                        .unwrap_or_else(|| format!("→ {latest}")),
+                                );
+                            }
+                        } else if installed {
                             let ver_short = version
                                 .as_deref()
-                                .map(|v| v.chars().take(18).collect::<String>())
+                                .map(|v| v.chars().take(14).collect::<String>())
                                 .unwrap_or_else(|| "ok".to_string());
                             let ver_resp = ui.label(
                                 RichText::new(ver_short)
-                                    .size(9.8)
+                                    .size(9.6)
                                     .monospace()
                                     .color(p.text_secondary),
                             );
                             if let Some(ref path) = exe_path_str {
                                 ver_resp.on_hover_text(path);
                             }
-
-                            match &update_state {
-                                Some(UpdateState::Outdated { latest }) => {
-                                    egui::Frame::new()
-                                        .fill(p.outdated_pill_bg)
-                                        .stroke(Stroke::new(1.0_f32, p.outdated_pill_border))
-                                        .corner_radius(CornerRadius::same(7))
-                                        .inner_margin(Margin::symmetric(4, 0))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 2.0;
-                                                ui_icons::inline_icon(
-                                                    ui,
-                                                    Icon::Update,
-                                                    8.5,
-                                                    p.outdated_pill_fg,
-                                                    1.5,
-                                                );
-                                                ui.label(
-                                                    RichText::new(latest)
-                                                        .size(9.2)
-                                                        .monospace()
-                                                        .strong()
-                                                        .color(p.outdated_pill_fg),
-                                                );
-                                            });
-                                        });
-                                }
-                                Some(UpdateState::UpToDate { latest }) => {
-                                    ui_icons::inline_icon(
-                                        ui,
-                                        Icon::Check,
-                                        10.5,
-                                        p.accent_green_dot,
-                                        1.7,
-                                    )
-                                    .on_hover_text(s.up_to_date(latest));
-                                }
-                                Some(UpdateState::Error(err)) => {
-                                    ui.label(
-                                        RichText::new("!")
-                                            .size(10.5)
-                                            .strong()
-                                            .color(p.accent_orange),
-                                    )
-                                    .on_hover_text(s.update_error(err));
-                                }
-                                Some(UpdateState::Checking) => {
-                                    ui.add(egui::Spinner::new().size(10.0));
-                                }
-                                _ => {}
+                            if matches!(update_state, Some(UpdateState::Checking)) {
+                                ui.add(egui::Spinner::new().size(8.5));
+                            } else if let Some(UpdateState::UpToDate { latest }) = &update_state {
+                                ui_icons::inline_icon(
+                                    ui,
+                                    Icon::Check,
+                                    10.0,
+                                    p.accent_green_dot,
+                                    1.8,
+                                )
+                                .on_hover_text(s.up_to_date(latest));
+                            } else if let Some(UpdateState::Error(err)) = &update_state {
+                                ui.label(
+                                    RichText::new("!")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(p.accent_orange),
+                                )
+                                .on_hover_text(s.update_error(err));
                             }
                         }
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = 5.0;
 
-                            let launch_resp = ui_icons::filled_icon_button(
-                                ui,
-                                Icon::Play,
-                                24.0,
+                            if !is_pending {
                                 if installed {
-                                    p.accent_green
-                                } else {
-                                    p.disabled_bg
-                                },
-                                if installed {
-                                    Color32::WHITE
-                                } else {
-                                    p.disabled_fg
-                                },
-                                if installed {
-                                    Stroke::NONE
-                                } else {
-                                    Stroke::new(1.0_f32, p.disabled_border)
-                                },
-                                installed,
-                            )
-                            .on_hover_text(if installed {
-                                s.tip_launch(
-                                    &format_tokens(global_ctx),
-                                    &launch_preview,
-                                    &spec_ctx_note,
-                                )
-                            } else {
-                                s.tip_launch_disabled().to_string()
-                            });
-                            if installed && launch_resp.clicked() {
-                                trigger = Some(AgentAction::Launch);
-                            }
+                                    if action_button(
+                                        ui,
+                                        Icon::Play,
+                                        s.btn_launch(),
+                                        p.active_neutral_bg,
+                                        p.active_neutral_fg,
+                                        Stroke::NONE,
+                                    )
+                                    .on_hover_text(s.tip_launch(
+                                        &format_tokens(global_ctx),
+                                        &launch_preview,
+                                        &spec_ctx_note,
+                                    ))
+                                    .clicked()
+                                    {
+                                        trigger = Some(AgentAction::Launch);
+                                    }
 
-                            let (update_fill, update_fg, update_stroke, update_tip) = if !installed
-                            {
-                                (
-                                    p.disabled_bg,
-                                    p.disabled_fg,
-                                    Stroke::new(1.0_f32, p.disabled_border),
-                                    s.tip_update_disabled().to_string(),
-                                )
-                            } else if let Some(UpdateState::Outdated { latest }) = &update_state {
-                                (
-                                    p.accent_orange,
-                                    Color32::WHITE,
-                                    Stroke::NONE,
-                                    s.tip_update_available(latest, &update_cmd),
-                                )
-                            } else {
-                                (
-                                    p.update_idle_bg,
-                                    p.update_idle_fg,
-                                    Stroke::new(1.0_f32, p.update_idle_border),
-                                    s.tip_update(&update_cmd),
-                                )
-                            };
-                            let update_resp = ui_icons::filled_icon_button(
-                                ui,
-                                Icon::Update,
-                                24.0,
-                                update_fill,
-                                update_fg,
-                                update_stroke,
-                                installed,
-                            )
-                            .on_hover_text(update_tip);
-                            if installed && update_resp.clicked() {
-                                trigger = Some(AgentAction::Update);
-                            }
-
-                            let install_resp = ui_icons::filled_icon_button(
-                                ui,
-                                Icon::Download,
-                                24.0,
-                                if !installed {
-                                    p.accent_blue
-                                } else {
-                                    p.disabled_bg
-                                },
-                                if !installed {
-                                    Color32::WHITE
-                                } else {
-                                    p.disabled_fg
-                                },
-                                if !installed {
-                                    Stroke::NONE
-                                } else {
-                                    Stroke::new(1.0_f32, p.disabled_border)
-                                },
-                                !installed,
-                            )
-                            .on_hover_text(if !installed {
-                                s.tip_install(&install_cmd)
-                            } else {
-                                s.tip_already_installed().to_string()
-                            });
-                            if !installed && install_resp.clicked() {
-                                trigger = Some(AgentAction::Install);
-                            }
-
-                            ui.add_space(2.0);
-
-                            if installed
-                                && !uninstall_cmd.trim().is_empty()
-                                && ui_icons::icon_button(
+                                    if let Some(UpdateState::Outdated { latest }) = &update_state {
+                                        if action_button(
+                                            ui,
+                                            Icon::Update,
+                                            s.btn_update(),
+                                            p.accent_orange,
+                                            Color32::WHITE,
+                                            Stroke::NONE,
+                                        )
+                                        .on_hover_text(s.tip_update_available(latest, &update_cmd))
+                                        .clicked()
+                                        {
+                                            trigger = Some(AgentAction::Update);
+                                        }
+                                    } else if outlined_icon_button(
+                                        ui,
+                                        Icon::Update,
+                                        24.0,
+                                        p.update_idle_fg,
+                                        p.update_idle_border,
+                                        p.surface_hover,
+                                    )
+                                    .on_hover_text(s.tip_update(&update_cmd))
+                                    .clicked()
+                                    {
+                                        trigger = Some(AgentAction::Update);
+                                    }
+                                } else if action_button(
                                     ui,
-                                    Icon::Trash,
-                                    21.0,
-                                    p.accent_red,
-                                    None,
-                                    true,
+                                    Icon::Download,
+                                    s.btn_install(),
+                                    p.card_bg,
+                                    p.text_primary,
+                                    Stroke::new(1.0_f32, p.text_primary),
                                 )
-                                .on_hover_text(s.tip_uninstall(&uninstall_cmd))
+                                .on_hover_text(s.tip_install(&install_cmd))
                                 .clicked()
-                            {
-                                ask_uninstall = true;
+                                {
+                                    trigger = Some(AgentAction::Install);
+                                }
                             }
 
-                            let is_expanded = self.expanded_advanced.contains(&spec_id);
                             let args_bg = is_expanded.then_some(p.icon_active_bg);
                             if ui_icons::icon_button(
                                 ui,
                                 Icon::Sliders,
-                                21.0,
-                                if is_expanded { p.ctx_value } else { p.icon_fg },
+                                20.0,
+                                if is_expanded {
+                                    p.text_primary
+                                } else {
+                                    p.icon_fg
+                                },
                                 args_bg,
                                 true,
                             )
@@ -1544,28 +1108,14 @@ impl AgentHubApp {
                                 }
                             }
 
-                            if ui_icons::icon_button(ui, Icon::Code, 21.0, p.icon_fg, None, true)
-                                .on_hover_text(format!("GitHub · {spec_repo_url}"))
-                                .clicked()
-                            {
-                                open_url = Some(spec_repo_url.clone());
-                            }
-
-                            if ui_icons::icon_button(ui, Icon::Globe, 21.0, p.icon_fg, None, true)
-                                .on_hover_text(s.tip_web(&spec_web_url))
-                                .clicked()
-                            {
-                                open_url = Some(spec_web_url.clone());
-                            }
-
                             if agent_has_mcp {
                                 if agent_mcp_count > 0 {
                                     if filter_pill(
                                         ui,
                                         &format!("MCP {agent_mcp_count}"),
                                         true,
-                                        p.accent_purple,
-                                        Color32::WHITE,
+                                        p.active_neutral_bg,
+                                        p.active_neutral_fg,
                                         p,
                                     )
                                     .on_hover_text(s.mcp_card_tooltip(agent_mcp_count, &spec_name))
@@ -1576,7 +1126,7 @@ impl AgentHubApp {
                                 } else if ui_icons::icon_button(
                                     ui,
                                     Icon::Plug,
-                                    21.0,
+                                    20.0,
                                     p.icon_fg,
                                     None,
                                     true,
@@ -1590,11 +1140,32 @@ impl AgentHubApp {
                         });
                     });
 
-                    if self.expanded_advanced.contains(&spec_id) {
+                    if is_expanded {
+                        ui.add_space(6.0);
+                        ui.separator();
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(
+                                RichText::new(s.category_label(spec_cat).to_ascii_uppercase())
+                                    .size(8.8)
+                                    .monospace()
+                                    .color(p.text_muted),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&spec_desc).size(10.2).color(p.text_secondary),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(format!("{spec_desc}\n{spec_ctx_note}"));
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             let mut extra = extra_args_str.clone();
-                            let edit_w = (inner_w - 52.0).max(100.0);
+                            let trailing_w = if installed { 126.0 } else { 100.0 };
+                            let edit_w = (inner_w - trailing_w).max(100.0);
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut extra)
@@ -1633,6 +1204,45 @@ impl AgentHubApp {
                             {
                                 self.config.set_extra_args(&spec_id, String::new());
                                 self.config_dirty = true;
+                            }
+
+                            if let Some(ref web_url) = spec_web_url
+                                && ui_icons::icon_button(
+                                    ui,
+                                    Icon::Globe,
+                                    20.0,
+                                    p.icon_fg,
+                                    None,
+                                    true,
+                                )
+                                .on_hover_text(s.tip_web(web_url))
+                                .clicked()
+                            {
+                                open_url = Some(web_url.clone());
+                            }
+
+                            if ui_icons::icon_button(ui, Icon::Code, 20.0, p.icon_fg, None, true)
+                                .on_hover_text(format!("GitHub · {spec_repo_url}"))
+                                .clicked()
+                            {
+                                open_url = Some(spec_repo_url.clone());
+                            }
+
+                            if installed
+                                && !uninstall_cmd.trim().is_empty()
+                                && !is_pending
+                                && ui_icons::icon_button(
+                                    ui,
+                                    Icon::Trash,
+                                    20.0,
+                                    p.accent_red,
+                                    None,
+                                    true,
+                                )
+                                .on_hover_text(s.tip_uninstall(&uninstall_cmd))
+                                .clicked()
+                            {
+                                ask_uninstall = true;
                             }
                         });
                     }
@@ -1691,8 +1301,8 @@ impl AgentHubApp {
                 egui::Frame::new()
                     .fill(p.card_bg)
                     .stroke(Stroke::new(1.0_f32, p.card_border))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(16)),
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(20)),
             )
             .show(ctx, |ui| {
                 ui.set_min_width(340.0);
@@ -1753,84 +1363,29 @@ impl eframe::App for AgentHubApp {
         self.poll_scan(ctx);
         self.track_window_size(ctx);
 
-        let p = Palette::for_theme(self.config.theme);
+        let p = Palette::light();
         let s = Strings::new(self.lang);
 
-        egui::TopBottomPanel::top("top_panel")
+        let top_resp = egui::TopBottomPanel::top("top_panel")
             .frame(
                 egui::Frame::new()
                     .fill(p.top_bg)
-                    .stroke(Stroke::new(1.0_f32, p.bar_border))
-                    .inner_margin(Margin::symmetric(14, 7)),
+                    .inner_margin(Margin::symmetric(16, 8)),
             )
             .show(ctx, |ui| {
                 self.render_toolbar(ui, &p);
             });
-
-        let mut open_self_release = false;
-        egui::TopBottomPanel::bottom("bottom_panel")
-            .frame(
-                egui::Frame::new()
-                    .fill(p.bottom_bg)
-                    .stroke(Stroke::new(1.0_f32, p.bar_border))
-                    .inner_margin(Margin::symmetric(14, 4)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some((msg, is_err)) = &self.feedback {
-                        let color = if *is_err {
-                            p.accent_red
-                        } else {
-                            p.text_secondary
-                        };
-                        ui.add(
-                            egui::Label::new(RichText::new(msg).size(10.8).color(color)).truncate(),
-                        );
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let short_cwd = Path::new(&self.config.working_dir)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or_else(|| self.config.working_dir.clone());
-                        ui.label(
-                            RichText::new(short_cwd)
-                                .size(10.5)
-                                .monospace()
-                                .color(p.text_muted),
-                        )
-                        .on_hover_text(&self.config.working_dir);
-                        ui_icons::inline_icon(ui, Icon::Folder, 11.0, p.text_muted, 1.3);
-
-                        if let Some(latest) = self.self_update_latest.clone() {
-                            ui.add_space(6.0);
-                            if filter_pill(
-                                ui,
-                                &s.self_update_available(&latest),
-                                true,
-                                p.accent_blue,
-                                Color32::WHITE,
-                                &p,
-                            )
-                            .on_hover_text(s.tip_self_update(&latest))
-                            .clicked()
-                            {
-                                open_self_release = true;
-                            }
-                        }
-                    });
-                });
-            });
-        if open_self_release {
-            self.open_target(SELF_RELEASES_URL);
-        }
+        let top_rect = top_resp.response.rect;
+        ctx.layer_painter(top_resp.response.layer_id).line_segment(
+            [top_rect.left_bottom(), top_rect.right_bottom()],
+            Stroke::new(1.0_f32, p.bar_border),
+        );
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(p.canvas)
-                    .inner_margin(Margin::symmetric(14, 8)),
+                    .inner_margin(Margin::symmetric(16, 10)),
             )
             .show(ctx, |ui| {
                 if self.active_tab == ActiveTab::Mcps {
@@ -1852,14 +1407,10 @@ impl eframe::App for AgentHubApp {
                 let avail_w = ui.available_width();
                 let scrollbar_gutter = 14.0_f32;
                 let gap = 6.0_f32;
-                let use_two_cols = match self.config.layout_mode {
-                    LayoutMode::OneColumn => false,
-                    LayoutMode::TwoColumns => true,
-                    LayoutMode::Auto => avail_w >= TWO_COL_MIN_WIDTH,
-                };
-                let usable_w = (avail_w - scrollbar_gutter).max(320.0);
+                let use_two_cols = avail_w >= TWO_COL_MIN_WIDTH;
+                let usable_w = (avail_w - scrollbar_gutter).max(340.0);
                 let card_w = if use_two_cols {
-                    ((usable_w - gap) * 0.5).max(300.0)
+                    ((usable_w - gap) * 0.5).max(340.0)
                 } else {
                     usable_w
                 };
@@ -1868,13 +1419,27 @@ impl eframe::App for AgentHubApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if visible.is_empty() {
-                            ui.add_space(28.0);
+                            ui.add_space(32.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
                                     RichText::new(s.empty_filter())
                                         .size(12.5)
                                         .color(p.text_secondary),
                                 );
+                                ui.add_space(8.0);
+                                if filter_pill(
+                                    ui,
+                                    s.clear_filters(),
+                                    true,
+                                    p.accent_blue,
+                                    Color32::WHITE,
+                                    &p,
+                                )
+                                .clicked()
+                                {
+                                    self.search.clear();
+                                    self.only_outdated = false;
+                                }
                             });
                             return;
                         }
@@ -1910,7 +1475,208 @@ impl eframe::App for AgentHubApp {
     }
 }
 
-fn filter_pill(
+pub(crate) fn seg_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    active: bool,
+    p: &Palette,
+) -> egui::Response {
+    let font = FontId::proportional(12.0);
+    let color_idle = if active {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), color_idle);
+    let size = Vec2::new(galley.size().x + 12.0, 26.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fg = if active || resp.hovered() {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
+    let pos = egui::Pos2::new(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5 - 1.0,
+    );
+    ui.painter().galley(pos, galley, fg);
+    if active {
+        ui.painter().line_segment(
+            [
+                egui::Pos2::new(rect.left() + 4.0, rect.bottom() - 1.5),
+                egui::Pos2::new(rect.right() - 4.0, rect.bottom() - 1.5),
+            ],
+            Stroke::new(2.0_f32, p.text_primary),
+        );
+    } else if resp.hovered() {
+        ui.painter().line_segment(
+            [
+                egui::Pos2::new(rect.left() + 4.0, rect.bottom() - 1.5),
+                egui::Pos2::new(rect.right() - 4.0, rect.bottom() - 1.5),
+            ],
+            Stroke::new(1.0_f32, p.rail_tick),
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Pista discreta de 10 pasos para elegir la ventana de contexto global (clic o arrastre).
+fn context_step_rail(
+    ui: &mut egui::Ui,
+    preset_idx: &mut usize,
+    width: f32,
+    p: &Palette,
+) -> egui::Response {
+    let steps = CONTEXT_PRESETS.len();
+    let max_idx = steps.saturating_sub(1).max(1) as f32;
+    let (rect, mut resp) =
+        ui.allocate_exact_size(Vec2::new(width, 22.0), egui::Sense::click_and_drag());
+    let pad = 8.0_f32;
+    let x0 = rect.left() + pad;
+    let x1 = rect.right() - pad;
+    let cy = rect.center().y;
+
+    if (resp.clicked() || resp.dragged())
+        && let Some(pointer) = resp.interact_pointer_pos()
+    {
+        let t = ((pointer.x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
+        let next = (t * max_idx).round() as usize;
+        if next != *preset_idx {
+            *preset_idx = next;
+            resp.mark_changed();
+        }
+    }
+
+    let painter = ui.painter();
+    let active_t = (*preset_idx as f32) / max_idx;
+    let active_x = x0 + active_t * (x1 - x0);
+
+    // Carril base y tramo activo en tinta
+    painter.line_segment(
+        [egui::Pos2::new(x0, cy), egui::Pos2::new(x1, cy)],
+        Stroke::new(2.0_f32, p.rail_track),
+    );
+    painter.line_segment(
+        [egui::Pos2::new(x0, cy), egui::Pos2::new(active_x, cy)],
+        Stroke::new(2.2_f32, p.text_primary),
+    );
+
+    // Ticks verticales de precisión para los 10 presets
+    for i in 0..steps {
+        let tx = x0 + (i as f32 / max_idx) * (x1 - x0);
+        let half_h = if i == 0 || i == steps - 1 || i == 4 {
+            5.0
+        } else {
+            3.2
+        };
+        let color = if i <= *preset_idx {
+            p.text_primary
+        } else {
+            p.rail_tick
+        };
+        painter.line_segment(
+            [
+                egui::Pos2::new(tx, cy - half_h),
+                egui::Pos2::new(tx, cy + half_h),
+            ],
+            Stroke::new(1.0_f32, color),
+        );
+    }
+
+    // Indicador vertical técnico en naranja
+    if resp.hovered() || resp.dragged() {
+        let halo =
+            egui::Rect::from_center_size(egui::Pos2::new(active_x, cy), Vec2::new(12.0, 18.0));
+        painter.rect_filled(
+            halo,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(
+                p.accent_orange.r(),
+                p.accent_orange.g(),
+                p.accent_orange.b(),
+                32,
+            ),
+        );
+    }
+    let thumb = egui::Rect::from_center_size(egui::Pos2::new(active_x, cy), Vec2::new(6.0, 14.0));
+    painter.rect_filled(thumb, CornerRadius::same(2), p.accent_orange);
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn outlined_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    fg: Color32,
+    border: Color32,
+    hover_bg: Color32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let bg = if resp.hovered() {
+        hover_bg
+    } else {
+        Color32::WHITE
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(5),
+        bg,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    let inner = egui::Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5));
+    ui_icons::paint(ui.painter(), inner, icon, fg, 1.45);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn action_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    fill: Color32,
+    fg: Color32,
+    stroke: Stroke,
+) -> egui::Response {
+    let font = FontId::proportional(10.6);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+    let icon_sz = 10.5_f32;
+    let gap = 4.5_f32;
+    let pad_x = 9.0_f32;
+    let total_w = pad_x * 2.0 + icon_sz + gap + galley.size().x;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 24.0), egui::Sense::click());
+    let effective_fill = if resp.hovered() {
+        let is_dark = fill.r() < 60 && fill.g() < 60 && fill.b() < 60;
+        let delta: i16 = if is_dark { 28 } else { -12 };
+        let adj = |v: u8| -> u8 { (v as i16 + delta).clamp(0, 255) as u8 };
+        Color32::from_rgba_unmultiplied(adj(fill.r()), adj(fill.g()), adj(fill.b()), fill.a())
+    } else {
+        fill
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(5),
+        effective_fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.left() + pad_x + icon_sz * 0.5, rect.center().y),
+        Vec2::splat(icon_sz),
+    );
+    ui_icons::paint(ui.painter(), icon_rect, icon, fg, 1.5);
+    let text_pos = egui::Pos2::new(
+        rect.left() + pad_x + icon_sz + gap,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    ui.painter().galley(text_pos, galley, fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(crate) fn filter_pill(
     ui: &mut egui::Ui,
     text: &str,
     active: bool,
@@ -1920,32 +1686,35 @@ fn filter_pill(
 ) -> egui::Response {
     let font = FontId::proportional(10.8);
     let fg = if active { active_fg } else { p.pill_idle_fg };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
-    let size = Vec2::new(galley.size().x + 12.0, 21.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), fg);
+    let size = Vec2::new(galley.size().x + 14.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let effective_fg = if active {
+        active_fg
+    } else if resp.hovered() {
+        p.text_primary
+    } else {
+        p.pill_idle_fg
+    };
     let bg = if active {
         active_bg
     } else if resp.hovered() {
         p.pill_idle_hover
     } else {
-        p.pill_idle_bg
+        Color32::TRANSPARENT
     };
-    let stroke = if active {
-        Stroke::NONE
-    } else {
-        Stroke::new(1.0_f32, p.pill_idle_border)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(11),
-        bg,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
+    if bg != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
+    }
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, effective_fg);
     let pos = egui::Pos2::new(
         rect.center().x - galley.size().x * 0.5,
         rect.center().y - galley.size().y * 0.5,
     );
-    ui.painter().galley(pos, galley, fg);
-    resp
+    ui.painter().galley(pos, galley, effective_fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

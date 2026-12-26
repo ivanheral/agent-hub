@@ -102,18 +102,7 @@ impl Strings {
         scan_error => ("Error al escanear los agentes.", "Error scanning agents.");
         tip_filter_updates => ("Mostrar solo agentes con actualización disponible", "Show only agents with an update available");
         tip_update_all => ("Abrir terminal de actualización para todos los agentes desactualizados", "Open update terminals for all outdated agents");
-        category_all => ("Todas", "All");
         category_autonomous => ("Autónomo", "Autonomous");
-        sort_catalog => ("Catálogo", "Catalog");
-        sort_installed => ("Activos", "Active");
-        sort_outdated => ("Updates", "Updates");
-        sort_name => ("A-Z", "A-Z");
-        tip_sort => ("Orden de los agentes", "Agent sort order");
-        layout_label => ("Vista:", "View:");
-        layout_auto => ("Auto", "Auto");
-        layout_one => ("1 col", "1 col");
-        layout_two => ("2 col", "2 col");
-        tip_layout => ("Distribución en columnas", "Column layout");
         search_hint => ("Buscar (Ctrl+F)...", "Search (Ctrl+F)...");
         tip_refresh => ("Recargar agents.json, redetectar y comprobar actualizaciones (F5)", "Reload agents.json, rescan, and check for updates (F5)");
         tip_scanning => ("Escaneando y comprobando actualizaciones...", "Scanning and checking for updates...");
@@ -122,28 +111,11 @@ impl Strings {
             "Sincroniza Pi, Hermes, OpenCode, Codex, Claude Code y Qwen al lanzar\nAdemás exporta OLLAMA_CONTEXT_LENGTH, NUM_CTX y AGENT_HUB_CONTEXT_TOKENS",
             "Syncs Pi, Hermes, OpenCode, Codex, Claude Code, and Qwen on launch\nAlso exports OLLAMA_CONTEXT_LENGTH, NUM_CTX, and AGENT_HUB_CONTEXT_TOKENS"
         );
-        sync_ctx_label => ("Sincronizar configs", "Sync configs");
-        tip_sync_ctx => (
-            "Actualizar automáticamente el contexto en los archivos de configuración de cada agente al lanzar (con copia .bak)",
-            "Automatically update context in each agent's config file on launch (with .bak backup)"
-        );
-        cwd_hint => ("Carpeta donde se abrirá la terminal al lanzar", "Folder where the terminal opens on launch");
-        browse => ("Examinar...", "Browse...");
-        tip_browse => ("Abrir selector nativo de carpetas", "Open native folder picker");
-        tip_agents_json => ("Abrir o crear catálogo externo de agentes personalizados", "Open or create external custom agents catalog");
         tip_lang => ("Idioma de la interfaz (auto-detectado del SO)", "Interface language (auto-detected from OS)");
-        tip_theme_dark => ("Cambiar a tema oscuro", "Switch to dark theme");
-        tip_theme_light => ("Cambiar a tema claro", "Switch to light theme");
-        dot_outdated => ("Instalado · actualización disponible", "Installed · update available");
-        dot_installed => ("Instalado", "Installed");
-        dot_missing => ("No instalado", "Not installed");
-        tip_launch_disabled => ("Lanzar (no detectado)", "Launch (not detected)");
-        tip_update_disabled => ("Actualizar (instala primero)", "Update (install first)");
-        tip_already_installed => ("Ya instalado", "Already installed");
         tip_copy_cmd => ("Copiar comando", "Copy command");
         confirm_uninstall_title => ("Desinstalar agente", "Uninstall agent");
         cancel => ("Cancelar", "Cancel");
-        tip_extra_args => ("Argumentos extra ({context})", "Extra arguments ({context})");
+        tip_extra_args => ("Ajustes, args extra ({context}), enlaces y desinstalar", "Settings, extra args ({context}), links, and uninstall");
         extra_args_hint => ("Args extra, ej: --max-tokens {context}", "Extra args, e.g. --max-tokens {context}");
         tip_reset_args => ("Limpiar argumentos extra", "Clear extra arguments");
         empty_filter => ("Sin agentes que coincidan con el filtro.", "No agents match the current filter.");
@@ -161,14 +133,11 @@ impl Strings {
         mcp_source_curated => ("Popular", "Popular");
         mcp_source_registry => ("Registry", "Registry");
         mcp_source_npm => ("npm", "npm");
-        mcp_filter_all_sources => ("Todos", "All");
-        mcp_filter_agent_all => ("Todos", "All");
-        mcp_tip_refresh => ("Reescanear configuraciones MCP de los 12 agentes", "Rescan MCP configs across all 12 agents");
+        mcp_filter_all => ("Todos", "All");
         mcp_tip_open_config => ("Abrir archivo de configuración MCP", "Open MCP configuration file");
         mcp_no_servers_agent => ("Sin MCPs configurados todavía.", "No MCP servers configured yet.");
         mcp_no_servers_all => ("No se encontraron MCPs configurados en los agentes seleccionados.", "No configured MCP servers found for the selected agents.");
         mcp_config_missing => ("El archivo aún no existe (se creará al instalar).", "Config file does not exist yet (created on install).");
-        mcp_install_btn => ("Instalar", "Install");
         mcp_manage_btn => ("Gestionar", "Manage");
         mcp_edit_tip => ("Editar o sincronizar en varios agentes", "Edit or sync across multiple agents");
         mcp_remove_tip => ("Quitar MCP de este agente", "Remove MCP from this agent");
@@ -202,13 +171,17 @@ impl Strings {
         mcp_installed_badge => ("Instalado", "Installed");
         mcp_detected_short => ("activo", "active");
         mcp_tip_card_btn => ("Gestionar MCPs de este agente", "Manage MCPs for this agent");
-    }
-
-    #[cfg(windows)]
-    static_str! {
-        launch_in => ("Shell:", "Shell:");
-        tip_pwsh => ("Usar PowerShell (pwsh / powershell) para lanzar agentes", "Use PowerShell (pwsh / powershell) to launch agents");
-        tip_cmd => ("Usar cmd.exe para lanzar agentes (Instalar/Actualizar usan PowerShell)", "Use cmd.exe to launch agents (Install/Update use PowerShell)");
+        btn_install => ("Instalar", "Install");
+        btn_update => ("Actualizar", "Update");
+        btn_launch => ("Lanzar", "Launch");
+        action_in_terminal => ("En terminal...", "In terminal...");
+        clear_filters => ("Limpiar filtros", "Clear filters");
+        mcp_add_here => ("+ Añadir", "+ Add");
+        mcp_edit_btn => ("Editar", "Edit");
+        mcp_retry_btn => ("Reintentar", "Retry");
+        mcp_open_file_btn => ("Abrir archivo", "Open file");
+        mcp_offline_note => ("Mostrando catálogo local curado.", "Showing local curated catalog.");
+        mcp_config_error_title => ("Error al leer la configuración", "Error reading config file");
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -286,20 +259,8 @@ impl Strings {
         }
     }
 
-    pub fn filter_all(&self, n: usize) -> String {
-        format!("{} {n}", self.t("Todos", "All"))
-    }
-
-    pub fn filter_installed(&self, n: usize) -> String {
-        format!("{} {n}", self.t("Activos", "Active"))
-    }
-
     pub fn filter_updates(&self, n: usize) -> String {
         format!("Updates {n}")
-    }
-
-    pub fn filter_missing(&self, n: usize) -> String {
-        format!("{} {n}", self.t("Faltan", "Missing"))
     }
 
     pub fn update_all(&self, n: usize) -> String {
@@ -321,32 +282,11 @@ impl Strings {
         }
     }
 
-    pub fn tip_folder(&self, dir: &str) -> String {
-        format!(
-            "{}: {dir}",
-            self.t(
-                "Opciones y carpeta de trabajo",
-                "Options and working folder"
-            )
-        )
-    }
-
     pub fn global_ctx_changed(&self, formatted: &str, tokens: u64) -> String {
         format!(
             "{}: {formatted} ({tokens} tokens)",
             self.t("Contexto global", "Global context")
         )
-    }
-
-    pub fn cwd_selected(&self, dir: &str) -> String {
-        format!("{}: {dir}", self.t("Carpeta de trabajo", "Working folder"))
-    }
-
-    pub fn editing_agents_json(&self, path: &str) -> String {
-        match self.lang {
-            Language::Es => format!("Editando {path} (pulsa refrescar al guardar)."),
-            Language::En => format!("Editing {path} (click refresh after saving)."),
-        }
     }
 
     pub fn up_to_date(&self, latest: &str) -> String {

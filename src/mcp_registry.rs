@@ -75,16 +75,20 @@ impl Default for McpServerConfig {
     }
 }
 
+fn format_summary(transport: McpTransport, command: &str, args: &[String], url: &str) -> String {
+    if transport.is_remote() {
+        url.to_string()
+    } else if args.is_empty() {
+        command.to_string()
+    } else {
+        format!("{command} {}", format_args_line(args))
+    }
+}
+
 impl McpServerConfig {
     /// Resumen legible en una sola línea del comando o URL del servidor.
     pub fn summary(&self) -> String {
-        if self.transport.is_remote() {
-            self.url.clone()
-        } else if self.args.is_empty() {
-            self.command.clone()
-        } else {
-            format!("{} {}", self.command, format_args_line(&self.args))
-        }
+        format_summary(self.transport, &self.command, &self.args, &self.url)
     }
 }
 
@@ -156,13 +160,7 @@ impl McpCatalogEntry {
     }
 
     pub fn summary(&self) -> String {
-        if self.transport.is_remote() {
-            self.url.clone()
-        } else if self.args.is_empty() {
-            self.command.clone()
-        } else {
-            format!("{} {}", self.command, format_args_line(&self.args))
-        }
+        format_summary(self.transport, &self.command, &self.args, &self.url)
     }
 
     pub fn to_server_config(&self) -> McpServerConfig {

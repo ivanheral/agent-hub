@@ -6,7 +6,7 @@
 
 **Lanzador de escritorio nativo y ultrarrápido en Rust (`eframe` / `egui`) para detectar, instalar, actualizar, sincronizar contexto y lanzar 17 agentes de IA de programación en local.**
 
-*Cross-Platform AI Coding Agents Launcher · Context Window Sync · npm / PyPI / GitHub Releases Updater · ES/EN · Light & Dark Theme*
+*Cross-Platform AI Coding Agents Launcher · Context Window Sync · MCP Manager · npm / PyPI / GitHub Releases Updater · ES/EN*
 
 [![CI](https://github.com/ivanheral/agent-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/ivanheral/agent-hub/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ivanheral/agent-hub?include_prereleases&sort=semver)](https://github.com/ivanheral/agent-hub/releases/latest)
@@ -45,10 +45,11 @@
 
 En una única ventana ligera puedes:
 
-1. **Ver de un vistazo** qué agentes tienes instalados, en qué versión están y cuáles tienen actualización disponible.
+1. **Ver de un vistazo** qué agentes tienes instalados (ordenados primero y por número de MCPs), en qué versión están y cuáles tienen actualización disponible.
 2. **Instalar, actualizar (individual o en lote), lanzar y desinstalar** cualquier agente en una terminal visible del sistema operativo.
-3. **Ajustar un único slider global de ventana de contexto (`4K` – `1M` tokens)** que se sincroniza de forma segura en los archivos de configuración (JSONC, YAML, TOML) y variables de entorno de cada agente al lanzarlo.
-4. **Personalizar y ampliar el catálogo** mediante un archivo externo `agents.json` sin recompilar la aplicación.
+3. **Ajustar un único rail global de ventana de contexto (`4K` – `1M` tokens)** integrado en la misma fila que el buscador, que se sincroniza automáticamente en los archivos de configuración (JSONC, YAML, TOML) y variables de entorno de cada agente al lanzarlo.
+4. **Buscar, instalar y sincronizar servidores MCP** en 12 agentes desde un único modal (MCP Registry oficial, npm y catálogo local curado).
+5. **Personalizar y ampliar el catálogo** mediante un archivo externo `agents.json` sin recompilar la aplicación.
 
 ---
 
@@ -57,7 +58,7 @@ En una única ventana ligera puedes:
 - **Binario nativo ligero:** compila con `eframe`/`egui` y los 17 logotipos embebidos (`include_bytes!`), arranque instantáneo y consumo mínimo de memoria.
 - **Sin recordar 17 gestores distintos:** algunos agentes se instalan vía `npm`, otros por `uv`/`pip`, Go, Cargo, WinGet o instaladores nativos; Agent Hub conoce el comando exacto para cada sistema operativo y detecta instalaciones nativas frente a instalaciones globales de `npm`.
 - **Sincronización de contexto segura para modelos locales:** cambiar de `32K` a `128K` o `256K` al usar servidores locales (Ollama, llama.cpp, vLLM, Basalt, LM Studio) deja de ser un proceso propenso a errores editando 6 archivos con sintaxis diferentes.
-- **Multiplataforma real:** Windows (PowerShell / `cmd.exe` + instalador Inno Setup), Linux y macOS.
+- **Multiplataforma real:** Windows (PowerShell + instalador Inno Setup), Linux y macOS.
 
 ---
 
@@ -77,13 +78,14 @@ En una única ventana ligera puedes:
 - **Instalar**, **Actualizar**, **Lanzar** y **Desinstalar** (con modal de confirmación propio dentro de `egui`, sin bloquear la interfaz).
 - **Detección inteligente de instalación nativa:** evita lanzar `npm update` o `npm uninstall` sobre binarios standalone (p. ej. **Claude Code** o **Pi**).
 - **Redetección automática:** archivo testigo de salida para comprobar si el comando en terminal terminó correctamente o con error (con timeout de seguridad si se cierra la ventana).
-- **Copiar comando** al portapapeles y **argumentos extra por agente** (con placeholder `{context}`) desde el panel de ajustes de cada tarjeta.
+- **Copiar comando**, **argumentos extra por agente** (con placeholder `{context}`), enlaces **Web / GitHub** y **desinstalación** desde el panel desplegable de ajustes (`Sliders`) de cada tarjeta compacta.
 
-### Interfaz adaptable, bilingüe y persistente
-- **Tema claro y oscuro** con paleta centralizada (`theme.rs`).
+### Interfaz Paper & Ink minimalista, bilingüe y persistente
+- **Diseño editorial compacto (*Paper & Ink*):** paleta clara minimalista en papel cálido (`#F5F5F2`), tinta carbón (`#111110`) y naranja técnico (`#D9480F`) centralizada en `theme.rs`, con cabecera de 2 filas y tarjetas de una sola línea.
+- **Rail técnico `CTX` de 10 pasos** integrado en la misma fila que el buscador (clic directo o arrastre de `4K` a `1M` tokens) y sincronización automática con copia `.agent-hub.bak`.
 - **Idioma ES / EN** autodetectado desde el sistema operativo (y conmutable desde la UI).
-- **Vista adaptable:** **Auto / 1 col / 2 col**, filtros por estado (*Todos*, *Activos*, *Updates*, *Faltan*) y por categoría (*Todas*, *Coding CLI*, *Personal*, *Autónomo*), ordenación (*Catálogo*, *Activos*, *Updates*, *A-Z*).
-- **Persistencia atómica** (`tmp` + `rename`) en `settings.json` (tamaño de ventana, carpeta de trabajo, shell en Windows, filtro, idioma, tema y contexto global).
+- **Vista adaptable automática:** 1 o 2 columnas según el ancho de la ventana (`960px`), ordenación automática (instalados primero y luego por número de MCPs) y filtro toggle de *Updates* cuando hay actualizaciones disponibles.
+- **Persistencia atómica** (`tmp` + `rename`) en `settings.json` (tamaño de ventana, idioma y contexto global).
 
 ---
 
@@ -94,7 +96,7 @@ El slider de la barra superior ofrece 10 pasos discretos: **`4K`**, **`8K`**, **
 Al pulsar **Lanzar**, Agent Hub aplica ese valor en dos capas:
 
 ### 1. Sincronización automática de archivos de configuración (`context_sync.rs`)
-*(Desactivable desde el interruptor **Sincronizar configs** en el panel de opciones.)*
+*(Desactivable poniendo `"sync_context": false` en `settings.json`.)*
 
 | Agente | Archivo | Campo sincronizado | Notas |
 | --- | --- | --- | --- |
@@ -107,7 +109,7 @@ Al pulsar **Lanzar**, Agent Hub aplica ese valor en dos capas:
 
 - Crea una copia de seguridad **`.agent-hub.bak`** la primera vez que modifica cada archivo.
 - Escribe siempre de forma **atómica** (`tmp` + `rename`).
-- Si un archivo no existe o tiene formato inválido, **avisa en la barra de estado pero no bloquea el lanzamiento**.
+- Si un archivo no existe o tiene formato inválido, **avisa en el tooltip/indicador de la barra superior pero no bloquea el lanzamiento**.
 
 ### 2. Variables de entorno exportadas en la terminal
 - `AGENT_HUB_CONTEXT_TOKENS` — valor exacto en tokens elegido en el slider.
@@ -168,7 +170,7 @@ La pestaña **MCPs** (accesible desde la barra superior o mediante el botón rá
 
 ## Añadir agentes personalizados (`agents.json`)
 
-Puedes ampliar o sobrescribir entradas del catálogo sin recompilar abriendo `agents.json` desde el icono de carpeta de la barra superior (`%APPDATA%\agent-hub\agents.json` en Windows, `~/.config/agent-hub/agents.json` en Linux/macOS):
+Puedes ampliar o sobrescribir entradas del catálogo sin recompilar creando o editando `%APPDATA%\agent-hub\agents.json` en Windows (`~/.config/agent-hub/agents.json` en Linux/macOS):
 
 ```json
 [
@@ -217,7 +219,7 @@ Descarga el artefacto correspondiente desde **[GitHub Releases](https://github.c
 | --- | --- |
 | `Ctrl+F` | Enfocar el buscador de agentes (o de MCPs en la pestaña MCPs) |
 | `F5` / `Ctrl+R` | Recargar `agents.json`, redetectar agentes/MCPs y comprobar actualizaciones |
-| `Esc` | Cerrar modal activo, panel de opciones o limpiar búsqueda |
+| `Esc` | Cerrar modal activo o limpiar búsqueda |
 
 ---
 
@@ -225,14 +227,14 @@ Descarga el artefacto correspondiente desde **[GitHub Releases](https://github.c
 
 ```mermaid
 flowchart LR
-    UI["app.rs + theme.rs + ui_icons.rs\n(eframe / egui · ES/EN · Claro/Oscuro)"]
+    UI["app.rs + theme.rs + ui_icons.rs\n(eframe / egui · ES/EN)"]
     Cat["catalog.rs\n17 agentes + agents.json"]
     Cfg["config.rs\nsettings.json atómico"]
     Det["detector.rs\nEscaneo paralelo en PATH/rutas"]
     Upd["updater.rs\nnpm / PyPI / GitHub (TTL 15 min)"]
     Sync["context_sync.rs\nJSONC / YAML / TOML + .bak"]
     Mcp["mcp_sync.rs + mcp_registry.rs + mcp_ui.rs\n12 agentes + Registry/npm + curados"]
-    Run["runner.rs\nPowerShell / cmd / sh + marker"]
+    Run["runner.rs\nPowerShell / sh + marker"]
 
     UI --> Cat
     UI --> Cfg
@@ -259,8 +261,8 @@ agent-hub/
 ├── Cargo.toml                  # Rust edition 2024
 └── src/
     ├── main.rs                 # Punto de entrada eframe, icono y restauración de ventana
-    ├── app.rs                  # Interfaz responsive, atajos, modal y orquestación
-    ├── theme.rs                # Paleta centralizada Claro/Oscuro
+    ├── app.rs                  # Interfaz minimalista, rail CTX, tarjetas compactas y orquestación
+    ├── theme.rs                # Paleta minimalista Paper & Ink
     ├── catalog.rs              # Catálogo integrado bilingüe y carga de agents.json
     ├── config.rs               # Persistencia JSON atómica
     ├── context_sync.rs         # Sincronización segura JSONC/YAML/TOML + .bak
@@ -319,7 +321,7 @@ Sí. El slider exporta `OLLAMA_CONTEXT_LENGTH`, `NUM_CTX`, `AGENT_HUB_CONTEXT_TO
 <details>
 <summary><strong>¿Es seguro que modifique mis archivos de configuración?</strong></summary>
 
-Sí: la primera vez que cambia un archivo crea una copia `.agent-hub.bak`, escribe de forma atómica (`tmp` + `rename`) y puedes desactivar la sincronización en cualquier momento con el interruptor **Sincronizar configs**.
+Sí: la primera vez que cambia un archivo crea una copia `.agent-hub.bak`, escribe de forma atómica (`tmp` + `rename`) y puedes desactivar la sincronización en cualquier momento poniendo `"sync_context": false` en `settings.json`.
 </details>
 
 <details>
@@ -329,9 +331,9 @@ Define la variable de entorno `GITHUB_TOKEN` o `GH_TOKEN`. Además, Agent Hub al
 </details>
 
 <details>
-<summary><strong>¿Por qué en Windows puedo elegir PowerShell o cmd.exe para lanzar?</strong></summary>
+<summary><strong>¿Dónde se abren los agentes al lanzarlos?</strong></summary>
 
-Algunos flujos y wrappers locales prefieren `cmd.exe` o `pwsh`. **Instalar / Actualizar** siempre usan PowerShell porque los instaladores oficiales de Windows lo requieren.
+Siempre en tu carpeta de usuario (`home`). En Windows se abren con PowerShell (`pwsh` si está disponible, o `powershell.exe`).
 </details>
 
 ---

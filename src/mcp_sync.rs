@@ -1,5 +1,5 @@
 use crate::config::AppConfig;
-use crate::context_sync::{ensure_first_time_backup, parse_json_or_jsonc};
+use crate::context_sync::{ensure_first_time_backup, parse_json_or_jsonc, split_yaml_comment};
 use crate::i18n::{Language, Strings};
 use crate::mcp_registry::{McpServerConfig, McpTransport};
 use serde_json::{Map, Value};
@@ -1461,20 +1461,7 @@ fn yaml_section_range(lines: &[&str], section: &str) -> Option<(usize, usize)> {
 }
 
 fn strip_yaml_inline_comment(value: &str) -> &str {
-    let bytes = value.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'#' if !in_single && !in_double && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
-                return value[..i].trim_end();
-            }
-            _ => {}
-        }
-    }
-    value.trim_end()
+    split_yaml_comment(value).0
 }
 
 fn unquote_yaml(raw: &str) -> String {

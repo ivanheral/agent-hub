@@ -110,64 +110,60 @@ where
     }))
 }
 
-/// Elimina comentarios `//`, `/* ... */` y comas finales (JSONC) respetando cadenas entre comillas.
+/// Elimina comentarios `//`, `/* ... */` y comas finales (JSONC) respetando cadenas entre comillas y UTF-8.
 pub fn strip_jsonc(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut out = String::with_capacity(len);
-    let mut i = 0;
+    let mut chars = raw.chars().peekable();
+    let mut out = String::with_capacity(raw.len());
     let mut in_string = false;
     let mut escaped = false;
 
-    while i < len {
-        let ch = bytes[i];
+    while let Some(c) = chars.next() {
         if in_string {
-            out.push(ch as char);
+            out.push(c);
             if escaped {
                 escaped = false;
-            } else if ch == b'\\' {
+            } else if c == '\\' {
                 escaped = true;
-            } else if ch == b'"' {
+            } else if c == '"' {
                 in_string = false;
             }
-            i += 1;
             continue;
         }
 
-        if ch == b'"' {
+        if c == '"' {
             in_string = true;
             out.push('"');
-            i += 1;
             continue;
         }
 
-        if ch == b'/' && i + 1 < len {
-            if bytes[i + 1] == b'/' {
-                i += 2;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
+        if c == '/' {
+            if let Some(&'/') = chars.peek() {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        out.push('\n');
+                        break;
+                    }
                 }
                 continue;
             }
-            if bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    if bytes[i] == b'\n' {
+            if let Some(&'*') = chars.peek() {
+                chars.next();
+                let mut prev = '\0';
+                for next in chars.by_ref() {
+                    if next == '\n' {
                         out.push('\n');
                     }
-                    i += 1;
+                    if prev == '*' && next == '/' {
+                        break;
+                    }
+                    prev = next;
                 }
-                i = (i + 2).min(len);
                 continue;
             }
         }
 
-        // Copia UTF-8 de forma segura si el byte actual inicia un carácter multibyte.
-        let Some(next_char) = raw[i..].chars().next() else {
-            break;
-        };
-        out.push(next_char);
-        i += next_char.len_utf8();
+        out.push(c);
     }
 
     // Elimina comas finales antes de `}` o `]` fuera de cadenas.
@@ -261,7 +257,7 @@ fn update_pi_models(
 }
 
 /// Separa un posible comentario YAML inline (` # ...`) respetando comillas.
-fn split_yaml_comment(value: &str) -> (&str, &str) {
+pub(crate) fn split_yaml_comment(value: &str) -> (&str, &str) {
     let bytes = value.as_bytes();
     let mut in_single = false;
     let mut in_double = false;
@@ -654,8 +650,9 @@ mod tests {
     #[test]
     fn strips_jsonc_comments_and_trailing_commas() {
         let input = r#"{
-            // comentario de linea
+            // comentario de linea con áéíóú
             "url": "https://example.com//keep",
+            "label": "Configuración española 🚀",
             /* bloque
                multilinea */
             "provider": {
@@ -665,6 +662,7 @@ mod tests {
         let cleaned = strip_jsonc(input);
         let parsed: Value = serde_json::from_str(&cleaned).unwrap();
         assert_eq!(parsed["url"], "https://example.com//keep");
+        assert_eq!(parsed["label"], "Configuración española 🚀");
         assert_eq!(parsed["provider"]["local"]["limit"]["context"], 32768);
     }
 

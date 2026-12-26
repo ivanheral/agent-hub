@@ -1,10 +1,12 @@
+use crate::app::{filter_pill, seg_button};
 use crate::catalog::AgentSpec;
 use crate::config::AppConfig;
 use crate::detector::AgentStatus;
 use crate::i18n::{Language, Strings};
 use crate::mcp_registry::{
-    McpCatalogEntry, McpSearchResult, McpServerConfig, McpSource, McpTransport, curated_catalog,
-    format_args_line, is_secret_key, parse_args_line, sanitize_mcp_id, search_remote,
+    McpCatalogEntry, McpEnvField, McpSearchResult, McpServerConfig, McpSource, McpTransport,
+    curated_catalog, format_args_line, is_secret_key, parse_args_line, sanitize_mcp_id,
+    search_remote,
 };
 use crate::mcp_sync::{
     AgentMcpReport, MCP_SUPPORTED_AGENT_IDS, remove_agent_mcp, scan_all_mcps, upsert_agent_mcp,
@@ -12,7 +14,7 @@ use crate::mcp_sync::{
 use crate::theme::Palette;
 use crate::ui_icons::{self, Icon};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Key, Layout, Margin, RichText, Stroke, Vec2,
+    self, Align, Color32, CornerRadius, Key, Layout, Margin, RichText, Stroke, Vec2,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver};
@@ -85,6 +87,7 @@ pub struct McpState {
     search_rx: Option<Receiver<McpSearchResult>>,
     pub searching: bool,
     searched_once: bool,
+    last_remote_warning: Option<String>,
     editor: Option<McpEditorModal>,
     confirm_remove: Option<McpConfirmRemove>,
     revealed_cards: HashSet<String>,
@@ -106,6 +109,7 @@ impl Default for McpState {
             search_rx: None,
             searching: false,
             searched_once: false,
+            last_remote_warning: None,
             editor: None,
             confirm_remove: None,
             revealed_cards: HashSet::new(),
@@ -219,6 +223,11 @@ impl McpState {
                     let count = res.entries.len();
                     let has_warn = !res.warnings.is_empty();
                     self.remote_results = res.entries;
+                    self.last_remote_warning = if res.warnings.is_empty() {
+                        None
+                    } else {
+                        Some(res.warnings.join(" | "))
+                    };
                     self.searching = false;
                     self.search_rx = None;
                     feedback = Some((
@@ -256,61 +265,8 @@ impl McpState {
             entry.to_server_config()
         };
 
-        let mut env_rows = Vec::new();
-        let mut seen_env = HashSet::new();
-        for f in &entry.env_fields {
-            seen_env.insert(f.name.clone());
-            env_rows.push(McpKvRow {
-                key: f.name.clone(),
-                value: base_cfg
-                    .env
-                    .get(&f.name)
-                    .cloned()
-                    .unwrap_or_else(|| f.default_value.clone()),
-                description: f.description.clone(),
-                is_secret: f.is_secret,
-                is_required: f.is_required,
-            });
-        }
-        for (k, v) in &base_cfg.env {
-            if seen_env.insert(k.clone()) {
-                env_rows.push(McpKvRow {
-                    key: k.clone(),
-                    value: v.clone(),
-                    description: String::new(),
-                    is_secret: is_secret_key(k),
-                    is_required: false,
-                });
-            }
-        }
-
-        let mut header_rows = Vec::new();
-        let mut seen_hdr = HashSet::new();
-        for f in &entry.header_fields {
-            seen_hdr.insert(f.name.clone());
-            header_rows.push(McpKvRow {
-                key: f.name.clone(),
-                value: base_cfg
-                    .headers
-                    .get(&f.name)
-                    .cloned()
-                    .unwrap_or_else(|| f.default_value.clone()),
-                description: f.description.clone(),
-                is_secret: f.is_secret,
-                is_required: f.is_required,
-            });
-        }
-        for (k, v) in &base_cfg.headers {
-            if seen_hdr.insert(k.clone()) {
-                header_rows.push(McpKvRow {
-                    key: k.clone(),
-                    value: v.clone(),
-                    description: String::new(),
-                    is_secret: is_secret_key(k),
-                    is_required: false,
-                });
-            }
-        }
+        let env_rows = build_kv_rows(&entry.env_fields, &base_cfg.env);
+        let header_rows = build_kv_rows(&entry.header_fields, &base_cfg.headers);
 
         let initial_targets: HashSet<String> = existing_agents.into_iter().collect();
         let targets = if !initial_targets.is_empty() {
@@ -422,29 +378,19 @@ impl McpState {
         let s = Strings::new(lang);
         let mut feedback: Option<(String, bool)> = None;
 
-        // Sub-barra: Instalados | Buscar + Manual + Refresh
+        // Sub-barra minimalista: tabs subrayadas Instalados | Buscar + Manual
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
 
             let total_installed = self.total_installed();
-            if mcp_pill(
-                ui,
-                &format!("{} {total_installed}", s.mcp_sub_installed()),
-                self.sub_tab == McpSubTab::Installed,
-                p.accent_purple,
-                Color32::WHITE,
-                p,
-            )
-            .clicked()
-            {
+            let inst_label = format!("{}  {total_installed}", s.mcp_sub_installed());
+            if seg_button(ui, &inst_label, self.sub_tab == McpSubTab::Installed, p).clicked() {
                 self.sub_tab = McpSubTab::Installed;
             }
-            if mcp_pill(
+            if seg_button(
                 ui,
                 s.mcp_sub_discover(),
                 self.sub_tab == McpSubTab::Discover,
-                p.accent_blue,
-                Color32::WHITE,
                 p,
             )
             .clicked()
@@ -456,26 +402,14 @@ impl McpState {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
 
-                if self.scanning {
-                    ui.add_sized([22.0, 22.0], egui::Spinner::new().size(12.0));
-                } else if ui_icons::icon_button(ui, Icon::Refresh, 22.0, p.icon_fg, None, true)
-                    .on_hover_text(s.mcp_tip_refresh())
-                    .clicked()
-                {
-                    self.start_scan(lang);
-                    if self.sub_tab == McpSubTab::Discover {
-                        self.start_remote_search(config.mcp_include_npm, true);
-                    }
-                }
-
-                if mcp_pill(
+                if filter_pill(
                     ui,
                     s.mcp_manual_btn(),
-                    false,
-                    p.accent_green,
-                    Color32::WHITE,
+                    true,
+                    p.active_neutral_bg,
+                    p.active_neutral_fg,
                     p,
                 )
                 .on_hover_text(s.mcp_tip_manual())
@@ -486,11 +420,21 @@ impl McpState {
             });
         });
 
-        ui.add_space(6.0);
+        let line_y = ui.cursor().top();
+        let full_rect = ui.max_rect();
+        ui.painter().line_segment(
+            [
+                egui::Pos2::new(full_rect.left(), line_y),
+                egui::Pos2::new(full_rect.right(), line_y),
+            ],
+            Stroke::new(1.0_f32, p.bar_border),
+        );
+        ui.add_space(10.0);
 
         match self.sub_tab {
             McpSubTab::Installed => {
-                if let Some(fb) = self.render_installed_tab(ui, catalog, statuses, lang, p) {
+                if let Some(fb) = self.render_installed_tab(ui, catalog, statuses, config, lang, p)
+                {
                     feedback = Some(fb);
                 }
             }
@@ -511,6 +455,7 @@ impl McpState {
         ui: &mut egui::Ui,
         catalog: &[AgentSpec],
         statuses: &HashMap<String, AgentStatus>,
+        config: &AppConfig,
         lang: Language,
         p: &Palette,
     ) -> Option<(String, bool)> {
@@ -520,9 +465,9 @@ impl McpState {
         // Pills de filtro por agente
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-            if mcp_pill(
+            if filter_pill(
                 ui,
-                &format!("{} {}", s.mcp_filter_agent_all(), self.total_installed()),
+                &format!("{} {}", s.mcp_filter_all(), self.total_installed()),
                 self.agent_filter.is_none(),
                 p.active_neutral_bg,
                 p.active_neutral_fg,
@@ -540,7 +485,7 @@ impl McpState {
                 } else {
                     short_agent_name(aid, catalog).to_string()
                 };
-                if mcp_pill(ui, &label, active, p.accent_purple, Color32::WHITE, p).clicked() {
+                if filter_pill(ui, &label, active, p.accent_purple, Color32::WHITE, p).clicked() {
                     self.agent_filter = Some(aid.to_string());
                 }
             }
@@ -558,6 +503,7 @@ impl McpState {
 
         let mut edit_target: Option<McpServerConfig> = None;
         let mut remove_target: Option<McpConfirmRemove> = None;
+        let mut add_for_agent: Option<String> = None;
         let mut open_path: Option<String> = None;
         let mut copy_text: Option<String> = None;
         let mut toggle_reveal: Option<String> = None;
@@ -589,13 +535,20 @@ impl McpState {
 
                     egui::Frame::new()
                         .fill(p.card_bg)
-                        .stroke(Stroke::new(1.0_f32, p.card_border))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(10, 7))
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if has_err {
+                                p.warning_border
+                            } else {
+                                p.card_border
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::symmetric(12, 7))
                         .show(ui, |ui| {
                             ui.set_min_width((ui.available_width() - 4.0).max(240.0));
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.spacing_mut().item_spacing.x = 7.0;
                                 let (dot_rect, _) =
                                     ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
                                 ui.painter().circle_filled(
@@ -609,7 +562,7 @@ impl McpState {
                                 );
                                 ui.label(
                                     RichText::new(&agent_name)
-                                        .size(12.5)
+                                        .size(12.8)
                                         .strong()
                                         .color(p.text_primary),
                                 );
@@ -620,12 +573,25 @@ impl McpState {
                                         .color(p.text_secondary),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    if filter_pill(
+                                        ui,
+                                        s.mcp_add_here(),
+                                        false,
+                                        p.accent_blue,
+                                        Color32::WHITE,
+                                        p,
+                                    )
+                                    .clicked()
+                                    {
+                                        add_for_agent = Some(aid.clone());
+                                    }
                                     if !path_display.is_empty()
                                         && exists
                                         && ui_icons::icon_button(
                                             ui,
                                             Icon::Folder,
-                                            20.0,
+                                            21.0,
                                             p.icon_fg,
                                             None,
                                             true,
@@ -650,13 +616,47 @@ impl McpState {
                             });
 
                             if let Some(err) = report.and_then(|r| r.error.as_deref()) {
-                                ui.add_space(3.0);
-                                ui.label(RichText::new(err).size(10.2).color(p.accent_red));
+                                ui.add_space(5.0);
+                                egui::Frame::new()
+                                    .fill(p.warning_bg)
+                                    .stroke(Stroke::new(1.0_f32, p.warning_border))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(s.mcp_config_error_title())
+                                                        .size(10.4)
+                                                        .strong()
+                                                        .color(p.warning_fg),
+                                                );
+                                                ui.label(
+                                                    RichText::new(err)
+                                                        .size(9.8)
+                                                        .color(p.warning_fg),
+                                                );
+                                            });
+                                            if !path_display.is_empty() && exists {
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if ui
+                                                            .small_button(s.mcp_open_file_btn())
+                                                            .clicked()
+                                                        {
+                                                            open_path = Some(path_display.clone());
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    });
                             } else if let Some(rep) = report
                                 && !rep.servers.is_empty()
                             {
                                 shown_any_server = true;
-                                ui.add_space(4.0);
+                                ui.add_space(5.0);
                                 for server in &rep.servers {
                                     let card_key = format!("{aid}:{}", server.name);
                                     let revealed = self.revealed_cards.contains(&card_key);
@@ -670,7 +670,7 @@ impl McpState {
                                         .fill(p.surface_subtle)
                                         .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
                                         .corner_radius(CornerRadius::same(6))
-                                        .inner_margin(Margin::symmetric(8, 5))
+                                        .inner_margin(Margin::symmetric(9, 6))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -684,8 +684,8 @@ impl McpState {
 
                                                 let summary = server.summary();
                                                 let sum_short: String =
-                                                    summary.chars().take(58).collect();
-                                                let sum_display = if summary.chars().count() > 58 {
+                                                    summary.chars().take(54).collect();
+                                                let sum_display = if summary.chars().count() > 54 {
                                                     format!("{sum_short}...")
                                                 } else {
                                                     sum_short
@@ -704,11 +704,11 @@ impl McpState {
                                                 ui.with_layout(
                                                     Layout::right_to_left(Align::Center),
                                                     |ui| {
-                                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                                        ui.spacing_mut().item_spacing.x = 4.0;
                                                         if ui_icons::icon_button(
                                                             ui,
                                                             Icon::Trash,
-                                                            20.0,
+                                                            21.0,
                                                             p.accent_red,
                                                             None,
                                                             true,
@@ -725,13 +725,13 @@ impl McpState {
                                                                         .clone(),
                                                                 });
                                                         }
-                                                        if ui_icons::icon_button(
+                                                        if filter_pill(
                                                             ui,
-                                                            Icon::Edit,
-                                                            20.0,
-                                                            p.ctx_value,
-                                                            None,
-                                                            true,
+                                                            s.mcp_edit_btn(),
+                                                            false,
+                                                            p.accent_blue,
+                                                            Color32::WHITE,
+                                                            p,
                                                         )
                                                         .on_hover_text(s.mcp_edit_tip())
                                                         .clicked()
@@ -802,7 +802,7 @@ impl McpState {
                                     ui.add_space(3.0);
                                 }
                             } else if self.agent_filter.is_some() {
-                                ui.add_space(2.0);
+                                ui.add_space(3.0);
                                 let msg = if exists {
                                     s.mcp_no_servers_agent()
                                 } else {
@@ -811,6 +811,7 @@ impl McpState {
                                 ui.label(RichText::new(msg).size(10.5).color(p.text_muted));
                             }
                         });
+
                     ui.add_space(6.0);
                 }
 
@@ -826,6 +827,13 @@ impl McpState {
                 }
             });
 
+        if let Some(aid) = add_for_agent {
+            self.agent_filter = Some(aid);
+            self.sub_tab = McpSubTab::Discover;
+            if !self.searched_once && !self.searching {
+                self.start_remote_search(config.mcp_include_npm, false);
+            }
+        }
         if let Some(key) = toggle_reveal
             && !self.revealed_cards.remove(&key)
         {
@@ -869,10 +877,10 @@ impl McpState {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
             egui::Frame::new()
-                .fill(p.surface_subtle)
-                .stroke(Stroke::new(1.0_f32, p.surface_subtle_border))
+                .fill(p.input_bg)
+                .stroke(Stroke::new(1.0_f32, p.input_border))
                 .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(7, 3))
+                .inner_margin(Margin::symmetric(8, 4))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
@@ -907,7 +915,7 @@ impl McpState {
                     });
                 });
 
-            if mcp_pill(
+            if filter_pill(
                 ui,
                 s.mcp_search_btn(),
                 true,
@@ -949,12 +957,12 @@ impl McpState {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             for (filt, label) in [
-                (McpSourceFilter::All, s.mcp_filter_all_sources()),
+                (McpSourceFilter::All, s.mcp_filter_all()),
                 (McpSourceFilter::Curated, s.mcp_source_curated()),
                 (McpSourceFilter::Registry, s.mcp_source_registry()),
                 (McpSourceFilter::Npm, s.mcp_source_npm()),
             ] {
-                if mcp_pill(
+                if filter_pill(
                     ui,
                     label,
                     self.source_filter == filt,
@@ -971,6 +979,29 @@ impl McpState {
 
         if trigger_search {
             self.start_remote_search(config.mcp_include_npm, false);
+        }
+
+        if let Some(warn) = self.last_remote_warning.clone() {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(p.warning_bg)
+                .stroke(Stroke::new(1.0_f32, p.warning_border))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(9, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{} {warn}", s.mcp_offline_note()))
+                                .size(10.2)
+                                .color(p.warning_fg),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button(s.mcp_retry_btn()).clicked() {
+                                self.start_remote_search(config.mcp_include_npm, true);
+                            }
+                        });
+                    });
+                });
         }
 
         ui.add_space(6.0);
@@ -1054,11 +1085,7 @@ impl McpState {
                     };
 
                     egui::Frame::new()
-                        .fill(if is_installed {
-                            p.card_installed_bg
-                        } else {
-                            p.card_bg
-                        })
+                        .fill(p.card_bg)
                         .stroke(Stroke::new(
                             1.0_f32,
                             if is_installed {
@@ -1067,15 +1094,26 @@ impl McpState {
                                 p.card_border
                             },
                         ))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(10, 7))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::symmetric(12, 7))
                         .show(ui, |ui| {
                             ui.set_min_width((ui.available_width() - 4.0).max(240.0));
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.spacing_mut().item_spacing.x = 7.0;
+                                if is_installed {
+                                    let (dr, _) = ui.allocate_exact_size(
+                                        Vec2::splat(7.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        dr.center(),
+                                        3.0,
+                                        p.accent_green_dot,
+                                    );
+                                }
                                 ui.label(
                                     RichText::new(&entry.title)
-                                        .size(12.6)
+                                        .size(13.0)
                                         .strong()
                                         .color(p.text_primary),
                                 );
@@ -1094,14 +1132,14 @@ impl McpState {
                                     let btn_label = if is_installed {
                                         s.mcp_manage_btn()
                                     } else {
-                                        s.mcp_install_btn()
+                                        s.btn_install()
                                     };
                                     let btn_bg = if is_installed {
                                         p.accent_green
                                     } else {
                                         p.accent_blue
                                     };
-                                    if mcp_pill(ui, btn_label, true, btn_bg, Color32::WHITE, p)
+                                    if filter_pill(ui, btn_label, true, btn_bg, Color32::WHITE, p)
                                         .clicked()
                                     {
                                         install_entry = Some(entry.clone());
@@ -1134,6 +1172,9 @@ impl McpState {
                                         open_url = Some(repo.clone());
                                     }
                                     if let Some(ref web) = entry.website_url
+                                        && entry.repo_url.as_deref().is_none_or(|repo| {
+                                            repo.trim_end_matches('/') != web.trim_end_matches('/')
+                                        })
                                         && ui_icons::icon_button(
                                             ui,
                                             Icon::Globe,
@@ -1261,8 +1302,8 @@ impl McpState {
                 egui::Frame::new()
                     .fill(p.card_bg)
                     .stroke(Stroke::new(1.0_f32, p.card_border))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(16)),
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(20)),
             )
             .show(ctx, |ui| {
                 ui.set_width(520.0);
@@ -1302,7 +1343,7 @@ impl McpState {
                                 McpTransport::StreamableHttp,
                                 McpTransport::Sse,
                             ] {
-                                if mcp_pill(
+                                if filter_pill(
                                     ui,
                                     t.label(),
                                     modal.transport == t,
@@ -1687,8 +1728,8 @@ impl McpState {
                 egui::Frame::new()
                     .fill(p.card_bg)
                     .stroke(Stroke::new(1.0_f32, p.card_border))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(16)),
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(20)),
             )
             .show(ctx, |ui| {
                 ui.set_min_width(340.0);
@@ -1726,6 +1767,36 @@ impl McpState {
         }
         None
     }
+}
+
+fn build_kv_rows(fields: &[McpEnvField], existing: &BTreeMap<String, String>) -> Vec<McpKvRow> {
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    for f in fields {
+        seen.insert(f.name.clone());
+        rows.push(McpKvRow {
+            key: f.name.clone(),
+            value: existing
+                .get(&f.name)
+                .cloned()
+                .unwrap_or_else(|| f.default_value.clone()),
+            description: f.description.clone(),
+            is_secret: f.is_secret,
+            is_required: f.is_required,
+        });
+    }
+    for (k, v) in existing {
+        if seen.insert(k.clone()) {
+            rows.push(McpKvRow {
+                key: k.clone(),
+                value: v.clone(),
+                description: String::new(),
+                is_secret: is_secret_key(k),
+                is_required: false,
+            });
+        }
+    }
+    rows
 }
 
 fn default_target_agents(statuses: &HashMap<String, AgentStatus>) -> HashSet<String> {
@@ -1785,60 +1856,20 @@ fn transport_badge(ui: &mut egui::Ui, transport: McpTransport, p: &Palette) {
 }
 
 fn badge_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
-    let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 28);
-    let border = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 90);
+    let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 16);
+    let border = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 56);
     egui::Frame::new()
         .fill(bg)
         .stroke(Stroke::new(1.0_f32, border))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::symmetric(5, 1))
         .show(ui, |ui| {
             ui.label(
                 RichText::new(text)
-                    .size(9.0)
+                    .size(8.8)
                     .monospace()
                     .strong()
                     .color(color),
             );
         });
-}
-
-fn mcp_pill(
-    ui: &mut egui::Ui,
-    text: &str,
-    active: bool,
-    active_bg: Color32,
-    active_fg: Color32,
-    p: &Palette,
-) -> egui::Response {
-    let font = FontId::proportional(10.6);
-    let fg = if active { active_fg } else { p.pill_idle_fg };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
-    let size = Vec2::new(galley.size().x + 12.0, 21.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let bg = if active {
-        active_bg
-    } else if resp.hovered() {
-        p.pill_idle_hover
-    } else {
-        p.pill_idle_bg
-    };
-    let stroke = if active {
-        Stroke::NONE
-    } else {
-        Stroke::new(1.0_f32, p.pill_idle_border)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(11),
-        bg,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    let pos = egui::Pos2::new(
-        rect.center().x - galley.size().x * 0.5,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    ui.painter().galley(pos, galley, fg);
-    resp
 }
