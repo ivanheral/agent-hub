@@ -1,3 +1,4 @@
+use crate::theme::Palette;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use std::f32::consts::TAU;
 
@@ -22,6 +23,8 @@ pub enum Icon {
     Plug,
     Eye,
     EyeOff,
+    Sun,
+    Moon,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, stroke_w: f32) {
@@ -367,6 +370,41 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
                 stroke,
             );
         }
+        Icon::Sun => {
+            painter.circle_stroke(c, r * 0.42, stroke);
+            for i in 0..8 {
+                let ang = (i as f32 / 8.0) * TAU;
+                let inner = Pos2::new(c.x + r * 0.64 * ang.cos(), c.y + r * 0.64 * ang.sin());
+                let outer = Pos2::new(c.x + r * 0.88 * ang.cos(), c.y + r * 0.88 * ang.sin());
+                painter.line_segment([inner, outer], stroke);
+            }
+        }
+        Icon::Moon => {
+            let steps = 16;
+            let mut pts = Vec::with_capacity(steps + 1);
+            let start = -1.25_f32;
+            let sweep = TAU * 0.66;
+            for i in 0..=steps {
+                let t = start + sweep * (i as f32 / steps as f32);
+                pts.push(Pos2::new(
+                    c.x + r * 0.78 * t.cos(),
+                    c.y + r * 0.78 * t.sin(),
+                ));
+            }
+            painter.add(egui::Shape::line(pts, stroke));
+            let inner_c = Pos2::new(c.x + r * 0.28, c.y - r * 0.22);
+            let mut inner_pts = Vec::with_capacity(steps + 1);
+            let is = -2.2_f32;
+            let isweep = TAU * 0.42;
+            for i in 0..=steps {
+                let t = is + isweep * (i as f32 / steps as f32);
+                inner_pts.push(Pos2::new(
+                    inner_c.x + r * 0.56 * t.cos(),
+                    inner_c.y + r * 0.56 * t.sin(),
+                ));
+            }
+            painter.add(egui::Shape::line(inner_pts, stroke));
+        }
     }
 }
 
@@ -385,6 +423,7 @@ pub fn icon_button(
     icon_color: Color32,
     active_bg: Option<Color32>,
     enabled: bool,
+    p: &Palette,
 ) -> Response {
     let sense = if enabled {
         Sense::click()
@@ -392,11 +431,12 @@ pub fn icon_button(
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), sense);
-    let hover_bg = Color32::from_rgb(235, 235, 230);
     let bg = if let Some(active) = active_bg {
         active
+    } else if resp.is_pointer_button_down_on() && enabled {
+        p.icon_active_bg
     } else if resp.hovered() && enabled {
-        hover_bg
+        p.surface_hover
     } else {
         Color32::TRANSPARENT
     };
@@ -405,9 +445,9 @@ pub fn icon_button(
     }
     let inner = Rect::from_center_size(rect.center(), Vec2::splat(box_size * 0.54));
     let fg = if !enabled {
-        Color32::from_rgb(200, 200, 193)
-    } else if resp.hovered() && icon_color == Color32::from_rgb(122, 122, 115) {
-        Color32::from_rgb(17, 17, 16)
+        p.dot_missing
+    } else if resp.hovered() && icon_color == p.icon_fg {
+        p.text_primary
     } else {
         icon_color
     };

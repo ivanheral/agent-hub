@@ -1,9 +1,12 @@
 use crate::catalog::AgentSpec;
+use std::collections::HashMap;
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -152,6 +155,31 @@ fn read_pipe_bounded<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinH
     })
 }
 
+type VersionCacheKey = (PathBuf, Vec<String>, Option<SystemTime>);
+
+fn version_cache() -> &'static Mutex<HashMap<VersionCacheKey, Option<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<VersionCacheKey, Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn probe_version_cached(exe: &Path, args: &[String]) -> Option<String> {
+    let mtime = fs::metadata(exe).and_then(|m| m.modified()).ok();
+    let key = (exe.to_path_buf(), args.to_vec(), mtime);
+    if mtime.is_some()
+        && let Ok(guard) = version_cache().lock()
+        && let Some(cached) = guard.get(&key)
+    {
+        return cached.clone();
+    }
+    let detected = probe_version(exe, args);
+    if mtime.is_some()
+        && let Ok(mut guard) = version_cache().lock()
+    {
+        guard.insert(key, detected.clone());
+    }
+    detected
+}
+
 fn probe_version(exe: &Path, args: &[String]) -> Option<String> {
     let ext = exe
         .extension()
@@ -251,7 +279,7 @@ pub fn scan_catalog(catalog: &[AgentSpec]) -> Vec<AgentStatus> {
                     let installed = executable.is_some();
                     let version = executable
                         .as_ref()
-                        .and_then(|exe| probe_version(exe, &spec.version_args));
+                        .and_then(|exe| probe_version_cached(exe, &spec.version_args));
                     AgentStatus {
                         id: spec.id.clone(),
                         installed,

@@ -33,6 +33,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub auto_check_self_update: bool,
     #[serde(default)]
+    pub dark_mode: bool,
+    #[serde(default)]
     pub language: Option<Language>,
     #[serde(default)]
     pub window_size: Option<[f32; 2]>,
@@ -47,6 +49,7 @@ impl Default for AppConfig {
             sync_context: true,
             mcp_include_npm: false,
             auto_check_self_update: true,
+            dark_mode: false,
             language: None,
             window_size: None,
             agents: HashMap::new(),

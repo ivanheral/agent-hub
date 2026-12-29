@@ -1,17 +1,26 @@
 use crate::catalog::{AgentSpec, VersionSource};
 use crate::config::AppConfig;
+use crate::http_cache::{
+    CACHE_TTL_SECS, USER_AGENT, http_agent, load_json_cache, now_epoch_secs, save_json_cache,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const CACHE_TTL_SECS: u64 = 15 * 60;
-const USER_AGENT: &str = concat!("agent-hub/", env!("CARGO_PKG_VERSION"));
 const SELF_REPO_SLUG: &str = "ivanheral/agent-hub";
+const GITHUB_RATE_LIMIT_BACKOFF_SECS: u64 = 5 * 60;
+
+static GITHUB_RATE_LIMITED_UNTIL: AtomicU64 = AtomicU64::new(0);
+static CACHE_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Reinicia el backoff temporal de rate-limit de GitHub (útil en refresco manual).
+pub fn reset_github_rate_limit() {
+    GITHUB_RATE_LIMITED_UNTIL.store(0, AtomicOrdering::Relaxed);
+}
 
 /// Estado de actualización de un agente instalado respecto a la última versión publicada.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,16 +178,6 @@ fn format_semver(v: &SemVer) -> String {
     }
 }
 
-fn http_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(4))
-            .timeout_read(Duration::from_secs(5))
-            .build()
-    })
-}
-
 fn github_token() -> Option<String> {
     std::env::var("GITHUB_TOKEN")
         .or_else(|_| std::env::var("GH_TOKEN"))
@@ -207,6 +206,13 @@ impl FetchError {
 }
 
 fn fetch_json(url: &str, is_github: bool) -> Result<Value, FetchError> {
+    if is_github {
+        let until = GITHUB_RATE_LIMITED_UNTIL.load(AtomicOrdering::Relaxed);
+        if until > now_epoch_secs() {
+            return Err(FetchError::RateLimited);
+        }
+    }
+
     let mut req = http_agent()
         .get(url)
         .set("User-Agent", USER_AGENT)
@@ -221,6 +227,12 @@ fn fetch_json(url: &str, is_github: bool) -> Result<Value, FetchError> {
             .map_err(|_| FetchError::InvalidJson),
         Err(ureq::Error::Status(code, _)) => {
             if code == 429 || (is_github && code == 403) {
+                if is_github {
+                    GITHUB_RATE_LIMITED_UNTIL.store(
+                        now_epoch_secs() + GITHUB_RATE_LIMIT_BACKOFF_SECS,
+                        AtomicOrdering::Relaxed,
+                    );
+                }
                 Err(FetchError::RateLimited)
             } else {
                 Err(FetchError::Http(code))
@@ -275,21 +287,11 @@ fn cache_path() -> Option<PathBuf> {
     AppConfig::config_dir().map(|d| d.join("update-cache.json"))
 }
 
-fn now_epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn cache_store() -> &'static Mutex<UpdateCache> {
     static CACHE: OnceLock<Mutex<UpdateCache>> = OnceLock::new();
     CACHE.get_or_init(|| {
-        let loaded = cache_path()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<UpdateCache>(&raw).ok())
-            .unwrap_or_default();
-        Mutex::new(loaded)
+        let path = cache_path();
+        Mutex::new(load_json_cache(path.as_deref()))
     })
 }
 
@@ -315,14 +317,19 @@ fn put_cached_latest(key: &str, latest: &str) {
             checked_at: now_epoch_secs(),
         },
     );
-    if let Some(path) = cache_path() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(raw) = serde_json::to_string_pretty(&*guard) {
-            let _ = AppConfig::write_atomic(&path, raw.as_bytes());
-        }
+    CACHE_DIRTY.store(true, AtomicOrdering::Release);
+}
+
+/// Vuelca en disco la caché de actualizaciones si hubo cambios desde el último guardado.
+pub fn flush_update_cache() {
+    if !CACHE_DIRTY.swap(false, AtomicOrdering::AcqRel) {
+        return;
     }
+    let Ok(guard) = cache_store().lock() else {
+        return;
+    };
+    let path = cache_path();
+    save_json_cache(path.as_deref(), &*guard);
 }
 
 /// Consulta la última versión publicada del agente, con caché TTL y fallback a GitHub Releases.

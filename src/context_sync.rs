@@ -23,6 +23,18 @@ fn compact_threshold(context_tokens: u64) -> u64 {
     ((context_tokens as f64) * 0.75).round() as u64
 }
 
+/// Resuelve la ruta de configuración de OpenCode priorizando `.json` y cayendo a `.jsonc`.
+pub(crate) fn opencode_config_path(home: &Path) -> std::path::PathBuf {
+    let dir = home.join(".config").join("opencode");
+    let json = dir.join("opencode.json");
+    let jsonc = dir.join("opencode.jsonc");
+    if !json.is_file() && jsonc.is_file() {
+        jsonc
+    } else {
+        json
+    }
+}
+
 /// Sincroniza el límite de contexto elegido en el slider con el archivo de configuración
 /// propio del agente (cuando existe), evitando que queden impuestos valores fijos previos.
 pub fn sync_agent_context(
@@ -46,7 +58,7 @@ pub fn sync_agent_context(
             sync_if_exists(&path, lang, |raw| update_hermes_yaml(raw, context_tokens))
         }
         "opencode" => {
-            let path = home.join(".config").join("opencode").join("opencode.json");
+            let path = opencode_config_path(&home);
             sync_if_exists(&path, lang, |raw| {
                 update_opencode_json(raw, context_tokens, lang)
             })

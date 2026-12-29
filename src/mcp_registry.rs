@@ -1,14 +1,13 @@
 use crate::config::AppConfig;
+use crate::http_cache::{
+    CACHE_TTL_SECS, USER_AGENT, http_agent, load_json_cache, now_epoch_secs, save_json_cache,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const CACHE_TTL_SECS: u64 = 15 * 60;
-const USER_AGENT: &str = concat!("agent-hub/", env!("CARGO_PKG_VERSION"));
 const MCP_REGISTRY_BASE: &str = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const NPM_SEARCH_BASE: &str = "https://registry.npmjs.org/-/v1/search";
 
@@ -314,16 +313,6 @@ pub fn percent_encode(input: &str) -> String {
     out
 }
 
-fn http_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(8))
-            .build()
-    })
-}
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RegistryCacheEntry {
     entries: Vec<McpCatalogEntry>,
@@ -339,21 +328,11 @@ fn cache_path() -> Option<PathBuf> {
     AppConfig::config_dir().map(|d| d.join("mcp-registry-cache.json"))
 }
 
-fn now_epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn cache_store() -> &'static Mutex<RegistryCache> {
     static CACHE: OnceLock<Mutex<RegistryCache>> = OnceLock::new();
     CACHE.get_or_init(|| {
-        let loaded = cache_path()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<RegistryCache>(&raw).ok())
-            .unwrap_or_default();
-        Mutex::new(loaded)
+        let path = cache_path();
+        Mutex::new(load_json_cache(path.as_deref()))
     })
 }
 
@@ -387,11 +366,8 @@ fn put_cached(key: &str, entries: &[McpCatalogEntry]) {
             break;
         }
     }
-    if let Some(path) = cache_path()
-        && let Ok(raw) = serde_json::to_string_pretty(&*guard)
-    {
-        let _ = AppConfig::write_atomic(&path, raw.as_bytes());
-    }
+    let path = cache_path();
+    save_json_cache(path.as_deref(), &*guard);
 }
 
 fn fetch_json(url: &str) -> Result<Value, String> {

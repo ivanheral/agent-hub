@@ -5,6 +5,7 @@ mod catalog;
 mod config;
 mod context_sync;
 mod detector;
+mod http_cache;
 mod i18n;
 mod icons;
 mod mcp_registry;

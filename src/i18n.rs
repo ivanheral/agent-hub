@@ -112,6 +112,9 @@ impl Strings {
             "Syncs Pi, Hermes, OpenCode, Codex, Claude Code, and Qwen on launch\nAlso exports OLLAMA_CONTEXT_LENGTH, NUM_CTX, and AGENT_HUB_CONTEXT_TOKENS"
         );
         tip_lang => ("Idioma de la interfaz (auto-detectado del SO)", "Interface language (auto-detected from OS)");
+        tip_theme_dark => ("Cambiar a modo oscuro", "Switch to dark mode");
+        tip_theme_light => ("Cambiar a modo claro", "Switch to light mode");
+        tip_dismiss => ("Cerrar aviso", "Dismiss");
         tip_copy_cmd => ("Copiar comando", "Copy command");
         confirm_uninstall_title => ("Desinstalar agente", "Uninstall agent");
         cancel => ("Cancelar", "Cancel");

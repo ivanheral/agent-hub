@@ -97,3 +97,19 @@ impl LogoCache {
         self.textures.get(&key)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_builtin_agents_have_embedded_logos() {
+        for agent in crate::catalog::builtin_catalog() {
+            assert!(
+                logo_bytes(&agent.id).is_some(),
+                "Falta logotipo embebido en icons.rs para el agente '{}'",
+                agent.id
+            );
+        }
+    }
+}

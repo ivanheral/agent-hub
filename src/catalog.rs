@@ -190,8 +190,10 @@ fn merge_custom_catalog(
         Ok(entries) => entries,
         Err(err) => return Some(s.err_invalid_json(&path.display().to_string(), &err.to_string())),
     };
+    let mut skipped = 0usize;
     for entry in custom {
         if entry.id.trim().is_empty() || entry.binaries.is_empty() {
+            skipped += 1;
             continue;
         }
         if let Some(existing) = catalog.iter_mut().find(|a| a.id == entry.id) {
@@ -199,6 +201,16 @@ fn merge_custom_catalog(
         } else {
             catalog.push(entry);
         }
+    }
+    if skipped > 0 {
+        return Some(match lang {
+            Language::Es => {
+                format!("agents.json: se omitieron {skipped} entrada(s) sin 'id' o 'binaries'.")
+            }
+            Language::En => {
+                format!("agents.json: skipped {skipped} entry/entries missing 'id' or 'binaries'.")
+            }
+        });
     }
     None
 }

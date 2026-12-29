@@ -480,12 +480,23 @@ impl McpState {
             for &aid in MCP_SUPPORTED_AGENT_IDS {
                 let count = self.count_for_agent(aid);
                 let active = self.agent_filter.as_deref() == Some(aid);
+                let detected = statuses.get(aid).is_some_and(|st| st.installed);
                 let label = if count > 0 {
                     format!("{} {count}", short_agent_name(aid, catalog))
                 } else {
                     short_agent_name(aid, catalog).to_string()
                 };
-                if filter_pill(ui, &label, active, p.accent_purple, Color32::WHITE, p).clicked() {
+                let (bg, fg) = if detected {
+                    (p.active_neutral_bg, p.active_neutral_fg)
+                } else {
+                    (p.surface_hover, p.text_secondary)
+                };
+                let resp = filter_pill(ui, &label, active, bg, fg, p);
+                if detected && !active {
+                    let dot_pos = egui::Pos2::new(resp.rect.left() + 4.0, resp.rect.top() + 5.0);
+                    ui.painter().circle_filled(dot_pos, 2.0, p.accent_green_dot);
+                }
+                if resp.clicked() {
                     self.agent_filter = Some(aid.to_string());
                 }
             }
@@ -595,6 +606,7 @@ impl McpState {
                                             p.icon_fg,
                                             None,
                                             true,
+                                            p,
                                         )
                                         .on_hover_text(format!(
                                             "{}\n{path_display}",
@@ -712,6 +724,7 @@ impl McpState {
                                                             p.accent_red,
                                                             None,
                                                             true,
+                                                            p,
                                                         )
                                                         .on_hover_text(s.mcp_remove_tip())
                                                         .clicked()
@@ -745,6 +758,7 @@ impl McpState {
                                                             p.icon_fg,
                                                             None,
                                                             true,
+                                                            p,
                                                         )
                                                         .on_hover_text(s.tip_copy_cmd())
                                                         .clicked()
@@ -763,6 +777,7 @@ impl McpState {
                                                                 p.icon_fg,
                                                                 None,
                                                                 true,
+                                                                p,
                                                             )
                                                             .on_hover_text(s.mcp_toggle_secrets())
                                                             .clicked()
@@ -775,9 +790,10 @@ impl McpState {
 
                                             if !server.env.is_empty() || !server.headers.is_empty()
                                             {
+                                                ui.add_space(3.0);
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.spacing_mut().item_spacing =
-                                                        Vec2::new(6.0, 2.0);
+                                                        Vec2::new(4.0, 3.0);
                                                     for (k, v) in server
                                                         .env
                                                         .iter()
@@ -789,12 +805,24 @@ impl McpState {
                                                             } else {
                                                                 v.clone()
                                                             };
-                                                        ui.label(
-                                                            RichText::new(format!("{k}={val_str}"))
-                                                                .size(9.4)
-                                                                .monospace()
-                                                                .color(p.text_muted),
-                                                        );
+                                                        egui::Frame::new()
+                                                            .fill(p.card_bg)
+                                                            .stroke(Stroke::new(
+                                                                1.0_f32,
+                                                                p.surface_subtle_border,
+                                                            ))
+                                                            .corner_radius(CornerRadius::same(4))
+                                                            .inner_margin(Margin::symmetric(5, 1))
+                                                            .show(ui, |ui| {
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{k}={val_str}"
+                                                                    ))
+                                                                    .size(9.2)
+                                                                    .monospace()
+                                                                    .color(p.text_secondary),
+                                                                );
+                                                            });
                                                     }
                                                 });
                                             }
@@ -906,6 +934,7 @@ impl McpState {
                                 p.text_muted,
                                 None,
                                 true,
+                                p,
                             )
                             .clicked()
                         {
@@ -1079,8 +1108,8 @@ impl McpState {
                     let summary = entry.summary();
                     let desc = entry.localized_description(is_es);
                     let (src_label, src_color) = match entry.source {
-                        McpSource::Curated => (s.mcp_source_curated(), p.accent_green),
-                        McpSource::OfficialRegistry => (s.mcp_source_registry(), p.accent_purple),
+                        McpSource::Curated => (s.mcp_source_curated(), p.text_secondary),
+                        McpSource::OfficialRegistry => (s.mcp_source_registry(), p.text_secondary),
                         McpSource::Npm => (s.mcp_source_npm(), p.accent_orange),
                     };
 
@@ -1151,6 +1180,7 @@ impl McpState {
                                         p.icon_fg,
                                         None,
                                         true,
+                                        p,
                                     )
                                     .on_hover_text(format!("{}\n{summary}", s.tip_copy_cmd()))
                                     .clicked()
@@ -1165,6 +1195,7 @@ impl McpState {
                                             p.icon_fg,
                                             None,
                                             true,
+                                            p,
                                         )
                                         .on_hover_text(repo)
                                         .clicked()
@@ -1182,6 +1213,7 @@ impl McpState {
                                             p.icon_fg,
                                             None,
                                             true,
+                                            p,
                                         )
                                         .on_hover_text(web)
                                         .clicked()
@@ -1437,6 +1469,7 @@ impl McpState {
                                 p.icon_fg,
                                 None,
                                 true,
+                                p,
                             )
                             .on_hover_text(s.mcp_toggle_secrets())
                             .clicked()
@@ -1486,6 +1519,7 @@ impl McpState {
                                     p.text_muted,
                                     None,
                                     true,
+                                    p,
                                 )
                                 .clicked()
                                 {
@@ -1849,7 +1883,7 @@ fn short_file_tail(path: &str) -> String {
 fn transport_badge(ui: &mut egui::Ui, transport: McpTransport, p: &Palette) {
     let color = match transport {
         McpTransport::Stdio => p.text_secondary,
-        McpTransport::StreamableHttp => p.accent_blue,
+        McpTransport::StreamableHttp => p.text_primary,
         McpTransport::Sse => p.accent_orange,
     };
     badge_pill(ui, transport.label(), color);

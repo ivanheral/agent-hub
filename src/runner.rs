@@ -177,9 +177,12 @@ fn build_launch_command(
     detected_exe: Option<&Path>,
 ) -> String {
     let base = if let Some(exe) = detected_exe {
-        let mut parts = spec.launch_cmd.split_whitespace();
-        let _first = parts.next();
-        let rest: Vec<&str> = parts.collect();
+        let tokens = crate::mcp_registry::parse_args_line(&spec.launch_cmd);
+        let rest: Vec<String> = tokens
+            .into_iter()
+            .skip(1)
+            .map(|arg| quote_for_shell(&arg))
+            .collect();
         let quoted_exe = quote_for_shell(&exe.to_string_lossy());
         if cfg!(windows) {
             if rest.is_empty() {

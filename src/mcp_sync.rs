@@ -1,5 +1,7 @@
 use crate::config::AppConfig;
-use crate::context_sync::{ensure_first_time_backup, parse_json_or_jsonc, split_yaml_comment};
+use crate::context_sync::{
+    ensure_first_time_backup, opencode_config_path, parse_json_or_jsonc, split_yaml_comment,
+};
 use crate::i18n::{Language, Strings};
 use crate::mcp_registry::{McpServerConfig, McpTransport};
 use serde_json::{Map, Value};
@@ -79,16 +81,7 @@ pub fn mcp_config_path(agent_id: &str) -> Option<PathBuf> {
         "codex" => home.join(".codex").join("config.toml"),
         "gemini" => home.join(".gemini").join("settings.json"),
         "qwen" => home.join(".qwen").join("settings.json"),
-        "opencode" => {
-            let dir = home.join(".config").join("opencode");
-            let json = dir.join("opencode.json");
-            let jsonc = dir.join("opencode.jsonc");
-            if !json.is_file() && jsonc.is_file() {
-                jsonc
-            } else {
-                json
-            }
-        }
+        "opencode" => opencode_config_path(&home),
         "pi" => home.join(".pi").join("agent").join("mcp.json"),
         "hermes" => home.join(".hermes").join("config.yaml"),
         "goose" => resolve_goose_config_path(&home),

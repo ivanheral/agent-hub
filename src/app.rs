@@ -9,9 +9,11 @@ use crate::icons::LogoCache;
 use crate::mcp_sync::supports_mcp;
 use crate::mcp_ui::{McpState, McpSubTab};
 use crate::runner::{AgentAction, preview_command, read_done_marker, run_action};
-use crate::theme::Palette;
+use crate::theme::{FONT_BODY, FONT_BRAND, FONT_CAPTION, FONT_MICRO, FONT_TITLE, Palette};
 use crate::ui_icons::{self, Icon};
-use crate::updater::{UpdateState, check_self_update, check_update};
+use crate::updater::{
+    UpdateState, check_self_update, check_update, flush_update_cache, reset_github_rate_limit,
+};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Key, Layout, Margin, RichText, Stroke, Vec2,
 };
@@ -23,6 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const PENDING_ACTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const TOAST_AUTO_DISMISS: Duration = Duration::from_secs(4);
 const TWO_COL_MIN_WIDTH: f32 = 960.0;
 const SELF_RELEASES_URL: &str = "https://github.com/ivanheral/agent-hub/releases/latest";
 
@@ -47,7 +50,7 @@ pub struct AgentHubApp {
     logos: LogoCache,
     config: AppConfig,
     lang: Language,
-    theme_applied: bool,
+    applied_dark_mode: Option<bool>,
     active_tab: ActiveTab,
     mcp: McpState,
     search: String,
@@ -66,6 +69,7 @@ pub struct AgentHubApp {
     config_dirty: bool,
     last_window_size: Option<[f32; 2]>,
     feedback: Option<(String, bool)>,
+    feedback_at: Option<Instant>,
 }
 
 impl AgentHubApp {
@@ -83,6 +87,7 @@ impl AgentHubApp {
             Some((s.scanning().to_string(), false))
         };
         let last_window_size = config.window_size;
+        let feedback_at = initial_feedback.as_ref().map(|_| Instant::now());
         let mut app = Self {
             catalog,
             statuses: HashMap::new(),
@@ -90,7 +95,7 @@ impl AgentHubApp {
             logos: LogoCache::default(),
             config,
             lang,
-            theme_applied: false,
+            applied_dark_mode: None,
             active_tab: ActiveTab::Agents,
             mcp: McpState::default(),
             search: String::new(),
@@ -109,6 +114,7 @@ impl AgentHubApp {
             config_dirty: false,
             last_window_size,
             feedback: initial_feedback,
+            feedback_at,
         };
         app.start_scan(false);
         app.mcp.start_scan(lang);
@@ -116,14 +122,24 @@ impl AgentHubApp {
         app
     }
 
+    fn set_feedback(&mut self, msg: String, is_err: bool) {
+        self.feedback = Some((msg, is_err));
+        self.feedback_at = Some(Instant::now());
+    }
+
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        if self.theme_applied {
+        let dark = self.config.dark_mode;
+        if self.applied_dark_mode == Some(dark) {
             return;
         }
-        self.theme_applied = true;
-        let p = Palette::light();
+        self.applied_dark_mode = Some(dark);
+        let p = Palette::for_mode(dark);
 
-        let mut visuals = egui::Visuals::light();
+        let mut visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
         visuals.panel_fill = p.canvas;
         visuals.window_fill = p.card_bg;
         visuals.extreme_bg_color = p.input_bg;
@@ -140,7 +156,7 @@ impl AgentHubApp {
         visuals.widgets.active.bg_fill = p.surface_hover;
         visuals.widgets.active.corner_radius = CornerRadius::same(5);
         visuals.selection.bg_fill = p.active_neutral_bg;
-        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        visuals.selection.stroke = Stroke::new(1.0_f32, p.active_neutral_fg);
 
         ctx.set_visuals(visuals);
 
@@ -157,9 +173,9 @@ impl AgentHubApp {
         self.catalog = catalog;
         self.logos.clear();
         if let Some(w) = warn {
-            self.feedback = Some((w, true));
+            self.set_feedback(w, true);
         } else {
-            self.feedback = Some((Strings::new(self.lang).scanning().to_string(), false));
+            self.set_feedback(Strings::new(self.lang).scanning().to_string(), false);
         }
         self.start_scan(force_updates);
         self.mcp.start_scan(self.lang);
@@ -176,6 +192,9 @@ impl AgentHubApp {
     fn start_scan(&mut self, force_updates: bool) {
         if self.scanning {
             return;
+        }
+        if force_updates {
+            reset_github_rate_limit();
         }
         self.updates.clear();
         self.update_rx = None;
@@ -257,16 +276,17 @@ impl AgentHubApp {
                 return false;
             }
             if now.duration_since(pending.started_at) >= PENDING_ACTION_TIMEOUT {
+                let _ = fs::remove_file(&pending.marker);
                 expired += 1;
                 return false;
             }
             true
         });
 
-        if let Some(fb) = finished_feedback {
-            self.feedback = Some(fb);
+        if let Some((msg, is_err)) = finished_feedback {
+            self.set_feedback(msg, is_err);
         } else if expired > 0 {
-            self.feedback = Some((s.pending_expired(expired), true));
+            self.set_feedback(s.pending_expired(expired), true);
         }
 
         if need_rescan {
@@ -331,6 +351,7 @@ impl AgentHubApp {
             if disconnected || self.pending_update_checks == 0 {
                 self.pending_update_checks = 0;
                 self.update_rx = None;
+                flush_update_cache();
                 let installed = self.statuses.values().filter(|st| st.installed).count();
                 let outdated = self
                     .updates
@@ -349,8 +370,8 @@ impl AgentHubApp {
             }
         }
 
-        if let Some(fb) = self.mcp.poll(ctx, self.lang) {
-            self.feedback = Some(fb);
+        if let Some((msg, is_err)) = self.mcp.poll(ctx, self.lang) {
+            self.set_feedback(msg, is_err);
         }
 
         if let Some(rx) = &self.self_update_rx {
@@ -358,6 +379,7 @@ impl AgentHubApp {
                 Ok(latest) => {
                     self.self_update_latest = latest;
                     self.self_update_rx = None;
+                    flush_update_cache();
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(500));
@@ -432,14 +454,14 @@ impl AgentHubApp {
         }
         self.config_dirty = false;
         if let Err(err) = self.config.save(self.lang) {
-            self.feedback = Some((err, true));
+            self.set_feedback(err, true);
         }
     }
 
     fn open_target(&mut self, target: &str) {
         if let Err(err) = open::that(target) {
             let s = Strings::new(self.lang);
-            self.feedback = Some((s.err_open(target, &err.to_string()), true));
+            self.set_feedback(s.err_open(target, &err.to_string()), true);
         }
     }
 
@@ -494,9 +516,9 @@ impl AgentHubApp {
                         started_at: Instant::now(),
                     });
                 }
-                self.feedback = Some((format!("{}{synced_note}", outcome.message), has_warn));
+                self.set_feedback(format!("{}{synced_note}", outcome.message), has_warn);
             }
-            Err(err) => self.feedback = Some((err, true)),
+            Err(err) => self.set_feedback(err, true),
         }
     }
 
@@ -523,7 +545,7 @@ impl AgentHubApp {
             self.trigger_action_by_index(idx, AgentAction::Update);
         }
         let s = Strings::new(self.lang);
-        self.feedback = Some((s.updating_all_started(count), false));
+        self.set_feedback(s.updating_all_started(count), false);
     }
 
     fn visible_indices(&self) -> Vec<usize> {
@@ -593,7 +615,7 @@ impl AgentHubApp {
             ui_icons::inline_icon(ui, Icon::Hub, 17.0, p.text_primary, 1.7);
             let title_resp = ui.label(
                 RichText::new("Agent Hub")
-                    .font(FontId::proportional(14.8))
+                    .font(FontId::proportional(FONT_BRAND))
                     .strong()
                     .color(p.text_primary),
             );
@@ -639,11 +661,29 @@ impl AgentHubApp {
                 if busy {
                     ui.add_sized([26.0, 26.0], egui::Spinner::new().size(13.0))
                         .on_hover_text(s.tip_scanning());
-                } else if ui_icons::icon_button(ui, Icon::Refresh, 26.0, p.icon_fg, None, true)
+                } else if ui_icons::icon_button(ui, Icon::Refresh, 26.0, p.icon_fg, None, true, p)
                     .on_hover_text(s.tip_refresh())
                     .clicked()
                 {
                     self.reload_and_scan(true);
+                }
+
+                let theme_icon = if self.config.dark_mode {
+                    Icon::Sun
+                } else {
+                    Icon::Moon
+                };
+                let theme_tip = if self.config.dark_mode {
+                    s.tip_theme_light()
+                } else {
+                    s.tip_theme_dark()
+                };
+                if ui_icons::icon_button(ui, theme_icon, 26.0, p.icon_fg, None, true, p)
+                    .on_hover_text(theme_tip)
+                    .clicked()
+                {
+                    self.config.dark_mode = !self.config.dark_mode;
+                    self.config_dirty = true;
                 }
 
                 let next_lang = match self.lang {
@@ -734,14 +774,14 @@ impl AgentHubApp {
                     let next = CONTEXT_PRESETS[preset_idx];
                     self.config.global_context_tokens = next;
                     self.config_dirty = true;
-                    self.feedback = Some((s.global_ctx_changed(&format_tokens(next), next), false));
+                    self.set_feedback(s.global_ctx_changed(&format_tokens(next), next), false);
                 }
 
                 ui.add_sized(
                     [42.0, 18.0],
                     egui::Label::new(
                         RichText::new(format_tokens(selected_tokens))
-                            .size(12.0)
+                            .size(FONT_BODY)
                             .monospace()
                             .strong()
                             .color(p.ctx_value),
@@ -807,6 +847,7 @@ impl AgentHubApp {
                                         p.text_muted,
                                         None,
                                         true,
+                                        p,
                                     )
                                     .clicked()
                                 {
@@ -942,11 +983,14 @@ impl AgentHubApp {
                             );
                         }
 
-                        ui.label(
-                            RichText::new(&spec_name)
-                                .size(13.0)
-                                .strong()
-                                .color(p.text_primary),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&spec_name)
+                                    .size(FONT_TITLE)
+                                    .strong()
+                                    .color(p.text_primary),
+                            )
+                            .truncate(),
                         )
                         .on_hover_text(format!(
                             "{} · {}\n{}",
@@ -1064,6 +1108,7 @@ impl AgentHubApp {
                                         p.update_idle_fg,
                                         p.update_idle_border,
                                         p.surface_hover,
+                                        p,
                                     )
                                     .on_hover_text(s.tip_update(&update_cmd))
                                     .clicked()
@@ -1097,6 +1142,7 @@ impl AgentHubApp {
                                 },
                                 args_bg,
                                 true,
+                                p,
                             )
                             .on_hover_text(s.tip_extra_args())
                             .clicked()
@@ -1130,6 +1176,7 @@ impl AgentHubApp {
                                     p.icon_fg,
                                     None,
                                     true,
+                                    p,
                                 )
                                 .on_hover_text(s.mcp_tip_card_btn())
                                 .clicked()
@@ -1164,86 +1211,107 @@ impl AgentHubApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let mut extra = extra_args_str.clone();
-                            let trailing_w = if installed { 126.0 } else { 100.0 };
-                            let edit_w = (inner_w - trailing_w).max(100.0);
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut extra)
-                                        .desired_width(edit_w)
-                                        .hint_text(s.extra_args_hint()),
-                                )
-                                .changed()
-                            {
-                                self.config.set_extra_args(&spec_id, extra);
-                                self.config_dirty = true;
-                            }
-
                             let cmd_to_copy = if installed {
                                 launch_preview.clone()
                             } else {
                                 install_cmd.clone()
                             };
-                            if ui_icons::icon_button(ui, Icon::Copy, 20.0, p.icon_fg, None, true)
-                                .on_hover_text(format!("{}\n{cmd_to_copy}", s.tip_copy_cmd()))
-                                .clicked()
-                            {
-                                copy_text = Some(cmd_to_copy);
-                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if installed
+                                    && !uninstall_cmd.trim().is_empty()
+                                    && !is_pending
+                                    && ui_icons::icon_button(
+                                        ui,
+                                        Icon::Trash,
+                                        20.0,
+                                        p.accent_red,
+                                        None,
+                                        true,
+                                        p,
+                                    )
+                                    .on_hover_text(s.tip_uninstall(&uninstall_cmd))
+                                    .clicked()
+                                {
+                                    ask_uninstall = true;
+                                }
 
-                            if !extra_args_str.is_empty()
-                                && ui_icons::icon_button(
+                                if ui_icons::icon_button(
                                     ui,
-                                    Icon::Close,
-                                    20.0,
-                                    p.text_muted,
-                                    None,
-                                    true,
-                                )
-                                .on_hover_text(s.tip_reset_args())
-                                .clicked()
-                            {
-                                self.config.set_extra_args(&spec_id, String::new());
-                                self.config_dirty = true;
-                            }
-
-                            if let Some(ref web_url) = spec_web_url
-                                && ui_icons::icon_button(
-                                    ui,
-                                    Icon::Globe,
+                                    Icon::Code,
                                     20.0,
                                     p.icon_fg,
                                     None,
                                     true,
+                                    p,
                                 )
-                                .on_hover_text(s.tip_web(web_url))
-                                .clicked()
-                            {
-                                open_url = Some(web_url.clone());
-                            }
-
-                            if ui_icons::icon_button(ui, Icon::Code, 20.0, p.icon_fg, None, true)
                                 .on_hover_text(format!("GitHub · {spec_repo_url}"))
                                 .clicked()
-                            {
-                                open_url = Some(spec_repo_url.clone());
-                            }
+                                {
+                                    open_url = Some(spec_repo_url.clone());
+                                }
 
-                            if installed
-                                && !uninstall_cmd.trim().is_empty()
-                                && !is_pending
-                                && ui_icons::icon_button(
+                                if let Some(ref web_url) = spec_web_url
+                                    && ui_icons::icon_button(
+                                        ui,
+                                        Icon::Globe,
+                                        20.0,
+                                        p.icon_fg,
+                                        None,
+                                        true,
+                                        p,
+                                    )
+                                    .on_hover_text(s.tip_web(web_url))
+                                    .clicked()
+                                {
+                                    open_url = Some(web_url.clone());
+                                }
+
+                                if !extra_args_str.is_empty()
+                                    && ui_icons::icon_button(
+                                        ui,
+                                        Icon::Close,
+                                        20.0,
+                                        p.text_muted,
+                                        None,
+                                        true,
+                                        p,
+                                    )
+                                    .on_hover_text(s.tip_reset_args())
+                                    .clicked()
+                                {
+                                    self.config.set_extra_args(&spec_id, String::new());
+                                    self.config_dirty = true;
+                                }
+
+                                if ui_icons::icon_button(
                                     ui,
-                                    Icon::Trash,
+                                    Icon::Copy,
                                     20.0,
-                                    p.accent_red,
+                                    p.icon_fg,
                                     None,
                                     true,
+                                    p,
                                 )
-                                .on_hover_text(s.tip_uninstall(&uninstall_cmd))
+                                .on_hover_text(format!("{}\n{cmd_to_copy}", s.tip_copy_cmd()))
                                 .clicked()
-                            {
-                                ask_uninstall = true;
-                            }
+                                {
+                                    copy_text = Some(cmd_to_copy);
+                                }
+
+                                let edit_w = (ui.available_width() - 4.0).max(80.0);
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut extra)
+                                            .desired_width(edit_w)
+                                            .hint_text(s.extra_args_hint()),
+                                    )
+                                    .changed()
+                                {
+                                    self.config.set_extra_args(&spec_id, extra);
+                                    self.config_dirty = true;
+                                }
+                            });
                         });
                     }
                 });
@@ -1259,7 +1327,7 @@ impl AgentHubApp {
         }
         if let Some(text) = copy_text {
             ctx.copy_text(text.clone());
-            self.feedback = Some((s.copied_cmd(&text), false));
+            self.set_feedback(s.copied_cmd(&text), false);
         }
         if ask_uninstall {
             self.confirm_uninstall = Some(idx);
@@ -1353,6 +1421,80 @@ impl AgentHubApp {
             self.trigger_action_by_index(idx, AgentAction::Uninstall);
         }
     }
+
+    fn render_feedback_toast(&mut self, ctx: &egui::Context, p: &Palette) {
+        let Some((msg, is_err)) = self.feedback.clone() else {
+            return;
+        };
+        if !is_err && let Some(shown_at) = self.feedback_at {
+            let elapsed = shown_at.elapsed();
+            if elapsed >= TOAST_AUTO_DISMISS {
+                self.feedback = None;
+                self.feedback_at = None;
+                return;
+            }
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+
+        let s = Strings::new(self.lang);
+        let (bg, border, fg) = if is_err {
+            (p.warning_bg, p.warning_border, p.warning_fg)
+        } else {
+            (p.card_bg, p.card_installed_border, p.text_primary)
+        };
+        let mut dismiss = false;
+
+        egui::Area::new(egui::Id::new("feedback_toast"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -14.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0_f32, border))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let dot_color = if is_err {
+                                p.accent_red
+                            } else {
+                                p.accent_green_dot
+                            };
+                            let (dr, _) =
+                                ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dr.center(), 2.8, dot_color);
+                            let short: String = msg.chars().take(78).collect();
+                            let label = if msg.chars().count() > 78 {
+                                format!("{short}...")
+                            } else {
+                                short
+                            };
+                            ui.label(RichText::new(label).size(FONT_CAPTION).color(fg))
+                                .on_hover_text(&msg);
+                            if ui_icons::icon_button(
+                                ui,
+                                Icon::Close,
+                                16.0,
+                                p.text_muted,
+                                None,
+                                true,
+                                p,
+                            )
+                            .on_hover_text(s.tip_dismiss())
+                            .clicked()
+                            {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+
+        if dismiss {
+            self.feedback = None;
+            self.feedback_at = None;
+        }
+    }
 }
 
 impl eframe::App for AgentHubApp {
@@ -1363,7 +1505,7 @@ impl eframe::App for AgentHubApp {
         self.poll_scan(ctx);
         self.track_window_size(ctx);
 
-        let p = Palette::light();
+        let p = Palette::for_mode(self.config.dark_mode);
         let s = Strings::new(self.lang);
 
         let top_resp = egui::TopBottomPanel::top("top_panel")
@@ -1389,7 +1531,7 @@ impl eframe::App for AgentHubApp {
             )
             .show(ctx, |ui| {
                 if self.active_tab == ActiveTab::Mcps {
-                    if let Some(fb) = self.mcp.render_view(
+                    if let Some((msg, is_err)) = self.mcp.render_view(
                         ui,
                         &self.catalog,
                         &self.statuses,
@@ -1398,7 +1540,7 @@ impl eframe::App for AgentHubApp {
                         self.lang,
                         &p,
                     ) {
-                        self.feedback = Some(fb);
+                        self.set_feedback(msg, is_err);
                     }
                     return;
                 }
@@ -1418,6 +1560,26 @@ impl eframe::App for AgentHubApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        if self.scanning && self.statuses.is_empty() {
+                            let skel_count = 6usize;
+                            if use_two_cols {
+                                for _ in 0..(skel_count / 2) {
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        render_skeleton_card(ui, card_w, &p);
+                                        render_skeleton_card(ui, card_w, &p);
+                                    });
+                                    ui.add_space(gap);
+                                }
+                            } else {
+                                for _ in 0..skel_count {
+                                    render_skeleton_card(ui, card_w, &p);
+                                    ui.add_space(gap);
+                                }
+                            }
+                            return;
+                        }
+
                         if visible.is_empty() {
                             ui.add_space(32.0);
                             ui.vertical_centered(|ui| {
@@ -1465,12 +1627,13 @@ impl eframe::App for AgentHubApp {
             });
 
         self.render_uninstall_modal(ctx, &p);
-        if let Some(fb) = self
-            .mcp
-            .render_modals(ctx, &self.catalog, &self.statuses, self.lang, &p)
+        if let Some((msg, is_err)) =
+            self.mcp
+                .render_modals(ctx, &self.catalog, &self.statuses, self.lang, &p)
         {
-            self.feedback = Some(fb);
+            self.set_feedback(msg, is_err);
         }
+        self.render_feedback_toast(ctx, &p);
         self.persist_if_dirty();
     }
 }
@@ -1586,6 +1749,23 @@ fn context_step_rail(
         );
     }
 
+    // Etiquetas mínimas de referencia en los extremos
+    let label_y = rect.bottom() - 1.0;
+    painter.text(
+        egui::Pos2::new(x0, label_y),
+        egui::Align2::LEFT_BOTTOM,
+        "4K",
+        FontId::monospace(8.0),
+        p.text_muted,
+    );
+    painter.text(
+        egui::Pos2::new(x1, label_y),
+        egui::Align2::RIGHT_BOTTOM,
+        "1M",
+        FontId::monospace(8.0),
+        p.text_muted,
+    );
+
     // Indicador vertical técnico en naranja
     if resp.hovered() || resp.dragged() {
         let halo =
@@ -1607,6 +1787,33 @@ fn context_step_rail(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+fn render_skeleton_card(ui: &mut egui::Ui, card_w: f32, p: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(card_w, 38.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(5),
+        p.card_bg,
+        Stroke::new(1.0_f32, p.card_border),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.left() + 23.0, rect.center().y),
+        Vec2::splat(20.0),
+    );
+    painter.rect_filled(icon_rect, CornerRadius::same(4), p.surface_subtle);
+    let title_rect = egui::Rect::from_min_size(
+        egui::Pos2::new(rect.left() + 42.0, rect.center().y - 5.0),
+        Vec2::new((card_w * 0.28).clamp(72.0, 140.0), 10.0),
+    );
+    painter.rect_filled(title_rect, CornerRadius::same(3), p.surface_subtle);
+    let btn_rect = egui::Rect::from_center_size(
+        egui::Pos2::new(rect.right() - 42.0, rect.center().y),
+        Vec2::new(60.0, 20.0),
+    );
+    painter.rect_filled(btn_rect, CornerRadius::same(5), p.surface_subtle);
+}
+
 fn outlined_icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -1614,12 +1821,15 @@ fn outlined_icon_button(
     fg: Color32,
     border: Color32,
     hover_bg: Color32,
+    p: &Palette,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
-    let bg = if resp.hovered() {
+    let bg = if resp.is_pointer_button_down_on() {
+        p.icon_active_bg
+    } else if resp.hovered() {
         hover_bg
     } else {
-        Color32::WHITE
+        p.card_bg
     };
     ui.painter().rect(
         rect,
@@ -1641,16 +1851,21 @@ fn action_button(
     fg: Color32,
     stroke: Stroke,
 ) -> egui::Response {
-    let font = FontId::proportional(10.6);
+    let font = FontId::proportional(FONT_CAPTION);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
     let icon_sz = 10.5_f32;
     let gap = 4.5_f32;
     let pad_x = 9.0_f32;
     let total_w = pad_x * 2.0 + icon_sz + gap + galley.size().x;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, 24.0), egui::Sense::click());
-    let effective_fill = if resp.hovered() {
+    let effective_fill = if resp.is_pointer_button_down_on() || resp.hovered() {
         let is_dark = fill.r() < 60 && fill.g() < 60 && fill.b() < 60;
-        let delta: i16 = if is_dark { 28 } else { -12 };
+        let step: i16 = if resp.is_pointer_button_down_on() {
+            38
+        } else {
+            22
+        };
+        let delta: i16 = if is_dark { step } else { -step / 2 };
         let adj = |v: u8| -> u8 { (v as i16 + delta).clamp(0, 255) as u8 };
         Color32::from_rgba_unmultiplied(adj(fill.r()), adj(fill.g()), adj(fill.b()), fill.a())
     } else {
@@ -1684,7 +1899,7 @@ pub(crate) fn filter_pill(
     active_fg: Color32,
     p: &Palette,
 ) -> egui::Response {
-    let font = FontId::proportional(10.8);
+    let font = FontId::proportional(FONT_MICRO + 1.3);
     let fg = if active { active_fg } else { p.pill_idle_fg };
     let galley = ui
         .painter()
